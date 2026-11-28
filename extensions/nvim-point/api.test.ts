@@ -775,6 +775,19 @@ test('a wait ends when it is waited out, though the clock says a little less the
   } finally { Date.now = now; }
 });
 
+test('a wait ends once the clock is past it, though the timer meant to end sooner', async () => {
+  // Busy once; a timer that ends long after the wait's end must not try again.
+  const now = Date.now;
+  let ahead = 0, calls = 0;
+  Date.now = () => now() + ahead;
+  try {
+    // Past the wait once it is waiting, as if the timer ended late.
+    const fake = { lua: async () => (++calls === 1 ? (setImmediate(() => { ahead = 1000; }), { shown: false, busy: 'i' }) : { shown: true, win: 1, buf: 1, opened: false, scrolled: false }) };
+    assert.deepEqual(await point(fake as never, dir).show({ path: 'x.ts', line: 1 }, { wait: 250 }), { shown: false, busy: 'i' });
+    assert.equal(calls, 1);
+  } finally { Date.now = now; }
+});
+
 // --- What it resolves to ----------------------------------------------------------------------
 
 test('it resolves to the window, the buffer, and whether it opened a window or scrolled', async () => {

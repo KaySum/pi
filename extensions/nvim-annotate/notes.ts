@@ -340,6 +340,8 @@ export class Notes {
     await this.marks();
     // Each kept as given now: one made late leaves them so, though changed since.
     const kept = replace ? [] : this.notes.map(note => [note, { ...note }] as const);
+    // Those it replaces: there as it is asked, though gone by the time it is made (see `retire`).
+    const asked = replace ? this.notes : [];
     const after = replace ? 0 : this.last;
     const added = specs.map((spec, i): Note => {
       const number = after + i + 1, kind = spec.kind ?? 'info';
@@ -354,7 +356,7 @@ export class Notes {
       added.forEach((note, i) => this.placed.set(note, ids[kept.length + i]));
       for (const [note, was] of kept) Object.assign(note, was);
       const set = [...kept.map(([note]) => note), ...added];
-      if (replace) this.retire(this.notes);
+      if (replace) this.retire([...new Set([...this.notes, ...asked])]);
       else this.journal(this.notes.filter(note => !set.includes(note)), 'pi');
       this.changes.added.push(...added);
       this.notes = set;
@@ -452,10 +454,13 @@ export class Notes {
     this.changes.removed.push(...notes.map(({ id, number, path }) => ({ id, number, path, by })));
   }
 
-  /** Pi has done with `notes`, all it had: those the user removed before are now as if Pi had. */
+  /**
+   * Pi has done with `notes`, all it had, with those there as it was asked though gone since:
+   * removed by it, not lost to the editor. Those the user removed before are now as if Pi had.
+   */
   private retire(notes: Note[]) {
     for (const removed of this.changes.removed) removed.by = 'pi';
-    this.journal(notes, 'pi');
+    this.journal(notes.filter(note => !this.changes.removed.some(removed => removed.id === note.id)), 'pi');
   }
 
   /**
@@ -543,7 +548,7 @@ export class Notes {
     const all = this.notes, numbers = all.map(note => note.number);
     await this.call('clear', [{}], () => {
       // Every note there as it ran, made late too: added since, or not.
-      if (by === 'pi') this.retire(this.notes);
+      if (by === 'pi') this.retire([...new Set([...this.notes, ...all])]);
       else this.drop(this.notes, by, marks);
       this.notes = [];
       this.at = this.last = 0;

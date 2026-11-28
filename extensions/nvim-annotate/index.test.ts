@@ -890,6 +890,34 @@ return call(...)`, args, { timeout: 150 });
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(await annotate({ action: 'list' }), 'No notes');
   assert.match((await between()).join('\n'), new RegExp(`: note 1 \\(${name(known)}\\) is gone from the editor`));
+  // So held, a replace of it by one in another file, that one lost: the one it replaced was
+  // removed by Pi, not lost, though gone from the notes read meanwhile.
+  const [original, elsewhere2] = [await file(), await file()];
+  await annotate({ action: 'add', replace: true, notes: [{ file: name(original), line: 10, text: 'original' }] });
+  await between();
+  await lua('_G.annotate_released = false');
+  nvim!.lua = (async (code: string, args?: unknown[]) => {
+    if (args?.[0] !== 'set') return real(code, args);
+    nvim!.lua = real;
+    return real(`local function call(...) ${code} end
+local vt = remote.nvim_virtual_text
+local set = vt.set
+vt.set = function(...)
+  vt.set = set
+  local ids = set(...)
+  vim.wait(5000, function() return _G.annotate_released end, 5)
+  return ids
+end
+return call(...)`, args, { timeout: 150 });
+  }) as Remote['lua'];
+  await assert.rejects(annotate({ action: 'add', replace: true, notes: [{ file: name(elsewhere2), line: 20, text: 'replacing' }] }), /did not answer/);
+  await lua('vim.api.nvim_buf_delete(vim.fn.bufnr(...), { force = true })', elsewhere2);
+  assert.equal(await annotate({ action: 'list' }), 'No notes');
+  await lua('_G.annotate_released = true');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const told = (await between()).join('\n');
+  assert.match(told, new RegExp(`: note 1 \\(${name(elsewhere2)}\\) is gone from the editor`));
+  assert.doesNotMatch(told, new RegExp(name(original)));
 });
 
 test('a replace refused leaves the notes as they were, though its notes have their texts', async () => {

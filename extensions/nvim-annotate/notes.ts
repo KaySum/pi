@@ -212,9 +212,10 @@ export class Notes {
       result = await read();
     }
     const [, placed, done, lost]: Exclude<Read, false> = result || [true, [], {}, []];
-    this.seen = lost;
     const marks: Marks = new Map(placed.map(mark => [mark.key, mark]));
     this.settle(done, marks);
+    // Given back only with no change waiting: one made since, not yet known, may have added those lost.
+    this.seen = this.pending.length ? [] : lost;
     for (const { removing } of this.pending) {
       if (removing) this.drop(removing.notes.filter(note => !marks.has(note.mark.key)), removing.by, removing.marks);
     }

@@ -102,7 +102,10 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       `${notes.length === 1 ? 'note' : 'notes'} ${notes.map(note => `${note.number} (${file(note.path, cwd())})`).join(', ')}`;
     const be = (notes: Known[]) => notes.length === 1 ? 'is' : 'are', its = (notes: Known[]) => notes.length === 1 ? 'its' : 'their';
     const byUser = removed.filter(note => note.by === 'user');
-    const lost = [...seen].filter(([id]) => !now.has(id) && !removed.some(note => note.id === id)).map(([, note]) => note);
+    // One number in one file said once, though two notes by it went: one a change made late put
+    // in place of the one the agent knew, unknown to it.
+    const lost = [...seen].filter(([id]) => !now.has(id) && !removed.some(note => note.id === id)).map(([, note]) => note)
+      .filter((note, i, all) => all.findIndex(other => other.number === note.number && other.path === note.path) === i);
     const hidden = [...now].filter(([id, note]) => note.hidden && !seen.get(id)?.hidden).map(([, note]) => note);
     const back = [...now].filter(([id, note]) => !note.hidden && seen.get(id)?.hidden).map(([, note]) => note);
     const facts = [

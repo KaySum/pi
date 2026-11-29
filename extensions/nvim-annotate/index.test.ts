@@ -843,9 +843,9 @@ return call(unpack(args))`, [middle[1], inner[1], args]);
   // An add whose note is drawn, then lost to the editor, with a read while the add has yet to
   // end there: the loss kept for it, and said once it ends.
   const held = await file();
-  // The next set held in Neovim until released, after its writes, its answer lost meanwhile; or
-  // `refused` there once released, having written nothing.
-  const hold = (refused = false) => {
+  // The next set held in Neovim until released, its answer lost meanwhile: `after` its writes,
+  // `before` them, or `refused` there once released, having written nothing.
+  const hold = (when: 'after' | 'before' | 'refused' = 'after') => {
     nvim!.lua = (async (code: string, args?: unknown[]) => {
       if (args?.[0] !== 'set') return real(code, args);
       nvim!.lua = real;
@@ -854,10 +854,10 @@ local vt = remote.nvim_virtual_text
 local set = vt.set
 vt.set = function(...)
   vt.set = set
-  local ids = ${refused ? '{}' : 'set(...)'}
+  local ids = ${when === 'after' ? 'set(...)' : '{}'}
   vim.wait(5000, function() return _G.annotate_released end, 5)
-  if ${refused} then error('refused') end
-  return ids
+  if ${when === 'refused'} then error('refused') end
+  return ${when === 'before' ? 'set(...)' : 'ids'}
 end
 return call(...)`, args, { timeout: 150 });
     }) as Remote['lua'];
@@ -929,7 +929,7 @@ return call(...)`, args, { timeout: 150 });
   await annotate({ action: 'add', replace: true, notes: [{ file: name(kept), line: 10, text: 'kept' }] });
   await between();
   await lua('_G.annotate_released = false');
-  hold(true);
+  hold('refused');
   await assert.rejects(annotate({ action: 'add', replace: true, notes: [{ file: name(await file()), line: 20, text: 'refused' }] }), /did not answer/);
   await lua('vim.api.nvim_buf_delete(vim.fn.bufnr(...), { force = true })', kept);
   assert.deepEqual(await between(), []);
@@ -942,13 +942,30 @@ return call(...)`, args, { timeout: 150 });
     await annotate({ action: 'add', replace: true, notes: [{ file: name(removed), line: 10, text: 'removed' }] });
     await between();
     await lua('_G.annotate_released = false');
-    hold(true);
+    hold('refused');
     await assert.rejects(annotate({ action: 'add', replace: true, notes: [{ file: name(await file()), line: 20, text: 'refused' }] }), /did not answer/);
     await remove();
     const early = (await between()).join('\n');
     await lua('_G.annotate_released = true');
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.doesNotMatch(early + (await between()).join('\n'), /is gone from the editor/);
+  }
+  // An append made late draws again a note removed meanwhile, its removal told or not: a note
+  // anew, whose loss to the editor after is told.
+  for (const told of [true, false]) {
+    const again = await file();
+    await annotate({ action: 'add', replace: true, notes: [{ file: name(again), line: 10, text: 'again' }] });
+    await between();
+    await lua('_G.annotate_released = false');
+    hold('before');
+    await assert.rejects(annotate({ action: 'add', notes: [{ file: name(await file()), line: 20, text: 'tail' }] }), /did not answer/);
+    await annotate({ action: 'remove', note: 1 });
+    if (told) await between();
+    await lua('_G.annotate_released = true');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.match(await annotate({ action: 'list' }), /^1\. .*: again$/m);
+    await lua('vim.api.nvim_buf_delete(vim.fn.bufnr(...), { force = true })', again);
+    assert.match((await between()).join('\n'), new RegExp(`: note 1 \\(${name(again)}\\) is gone from the editor`));
   }
 });
 

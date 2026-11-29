@@ -454,6 +454,8 @@ export class Notes {
 
   private journal(notes: Note[], by: By) {
     this.changes.removed.push(...notes.map(({ id, number, path }) => ({ id, number, path, by })));
+    // Known now for removed, and by whom: no longer held for a replace yet to end (see `observe`).
+    for (const call of this.pending) call.asked = call.asked?.filter(note => !notes.some(removed => removed.id === note.id));
   }
 
   /**

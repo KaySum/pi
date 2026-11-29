@@ -355,12 +355,13 @@ export class Notes {
     this.ids += added.length;
     // Made, late too, the notes are those it set: any others there then it removed, as Pi.
     const made = (ids: number[]) => {
-      added.forEach((note, i) => this.placed.set(note, ids[kept.length + i]));
-      for (const [note, was] of kept) Object.assign(note, was);
-      const set = [...kept.map(([note]) => note), ...added];
+      // One removed or lost meanwhile, drawn again: a note anew, added, not the one gone.
+      const restored = kept.map(([note, was]) => this.notes.includes(note) ? Object.assign(note, was) : { ...was, id: ++this.ids });
+      const set = [...restored, ...added];
+      set.forEach((note, i) => this.placed.set(note, ids[i]));
       if (replace) this.retire([...new Set([...this.notes, ...asked])]);
       else this.journal(this.notes.filter(note => !set.includes(note)), 'pi');
-      this.changes.added.push(...added);
+      this.changes.added.push(...restored.filter(note => !this.notes.includes(note)), ...added);
       this.notes = set;
       this.last = after + added.length;
       if (replace) this.at = 0;

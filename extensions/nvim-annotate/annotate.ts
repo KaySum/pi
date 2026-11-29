@@ -92,7 +92,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   async function changes() {
     const remote = nvim();
     if (!remote) return undefined;
-    const seen = known(remote), { notes: placed, added, removed } = await notesOf(remote).observe();
+    const seen = known(remote), { notes: placed, added, removed, held } = await notesOf(remote).observe();
     // Pi detached or attached anew meanwhile: these are of notes no longer there.
     if (nvim() !== remote) return undefined;
     // Those the agent added it knew as it added them.
@@ -104,7 +104,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     const byUser = removed.filter(note => note.by === 'user');
     // One number in one file said once, though two notes by it went: one a change made late put
     // in place of the one the agent knew, unknown to it.
-    const lost = [...seen].filter(([id]) => !now.has(id) && !removed.some(note => note.id === id)).map(([, note]) => note)
+    const lost = [...seen].filter(([id]) => !now.has(id) && !held.includes(id) && !removed.some(note => note.id === id)).map(([, note]) => note)
       .filter((note, i, all) => all.findIndex(other => other.number === note.number && other.path === note.path) === i);
     const hidden = [...now].filter(([id, note]) => note.hidden && !seen.get(id)?.hidden).map(([, note]) => note);
     const back = [...now].filter(([id, note]) => !note.hidden && seen.get(id)?.hidden).map(([, note]) => note);
@@ -115,7 +115,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       hidden.length && `${said(hidden)} ${be(hidden)} hidden, ${its(hidden)} lines deleted (back if that is undone)`,
       back.length && `${said(back)} ${be(back)} back, ${its(back)} lines restored`,
     ].filter(fact => typeof fact === 'string');
-    seen.clear();
+    // Those held, known still: told once it is known whether Pi or the editor removed them.
+    for (const id of seen.keys()) if (!now.has(id) && !held.includes(id)) seen.delete(id);
     for (const [id, note] of now) seen.set(id, note);
     if (!facts.length) return undefined;
     const left = [...now.values()].map(note => note.hidden ? `${note.number} (hidden)` : String(note.number)).join(', ');

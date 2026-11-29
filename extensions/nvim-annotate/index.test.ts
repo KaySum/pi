@@ -843,20 +843,26 @@ return call(unpack(args))`, [middle[1], inner[1], args]);
   // An add whose note is drawn, then lost to the editor, with a read while the add has yet to
   // end there: the loss kept for it, and said once it ends.
   const held = await file();
-  nvim!.lua = (async (code: string, args?: unknown[]) => {
-    if (args?.[0] !== 'set') return real(code, args);
-    nvim!.lua = real;
-    return real(`local function call(...) ${code} end
+  // The next set held in Neovim until released, after its writes, its answer lost meanwhile; or
+  // `refused` there once released, having written nothing.
+  const hold = (refused = false) => {
+    nvim!.lua = (async (code: string, args?: unknown[]) => {
+      if (args?.[0] !== 'set') return real(code, args);
+      nvim!.lua = real;
+      return real(`local function call(...) ${code} end
 local vt = remote.nvim_virtual_text
 local set = vt.set
 vt.set = function(...)
   vt.set = set
-  local ids = set(...)
+  local ids = ${refused ? '{}' : 'set(...)'}
   vim.wait(5000, function() return _G.annotate_released end, 5)
+  if ${refused} then error('refused') end
   return ids
 end
 return call(...)`, args, { timeout: 150 });
-  }) as Remote['lua'];
+    }) as Remote['lua'];
+  };
+  hold();
   await assert.rejects(annotate({ action: 'add', notes: [{ file: name(held), line: 10, text: 'held' }] }), /did not answer/);
   await lua('vim.api.nvim_buf_delete(vim.fn.bufnr(...), { force = true })', held);
   assert.equal(await annotate({ action: 'list' }), 'No notes');
@@ -869,20 +875,7 @@ return call(...)`, args, { timeout: 150 });
   await annotate({ action: 'add', replace: true, notes: [{ file: name(known), line: 10, text: 'known' }] });
   await between();
   await lua('_G.annotate_released = false');
-  nvim!.lua = (async (code: string, args?: unknown[]) => {
-    if (args?.[0] !== 'set') return real(code, args);
-    nvim!.lua = real;
-    return real(`local function call(...) ${code} end
-local vt = remote.nvim_virtual_text
-local set = vt.set
-vt.set = function(...)
-  vt.set = set
-  local ids = set(...)
-  vim.wait(5000, function() return _G.annotate_released end, 5)
-  return ids
-end
-return call(...)`, args, { timeout: 150 });
-  }) as Remote['lua'];
+  hold();
   await assert.rejects(annotate({ action: 'add', replace: true, notes: [{ file: name(known), line: 20, text: 'in its place' }] }), /did not answer/);
   await lua('vim.api.nvim_buf_delete(vim.fn.bufnr(...), { force = true })', known);
   assert.equal(await annotate({ action: 'list' }), 'No notes');
@@ -896,20 +889,7 @@ return call(...)`, args, { timeout: 150 });
   await annotate({ action: 'add', replace: true, notes: [{ file: name(original), line: 10, text: 'original' }] });
   await between();
   await lua('_G.annotate_released = false');
-  nvim!.lua = (async (code: string, args?: unknown[]) => {
-    if (args?.[0] !== 'set') return real(code, args);
-    nvim!.lua = real;
-    return real(`local function call(...) ${code} end
-local vt = remote.nvim_virtual_text
-local set = vt.set
-vt.set = function(...)
-  vt.set = set
-  local ids = set(...)
-  vim.wait(5000, function() return _G.annotate_released end, 5)
-  return ids
-end
-return call(...)`, args, { timeout: 150 });
-  }) as Remote['lua'];
+  hold();
   await assert.rejects(annotate({ action: 'add', replace: true, notes: [{ file: name(elsewhere2), line: 20, text: 'replacing' }] }), /did not answer/);
   await lua('vim.api.nvim_buf_delete(vim.fn.bufnr(...), { force = true })', elsewhere2);
   assert.equal(await annotate({ action: 'list' }), 'No notes');
@@ -918,6 +898,44 @@ return call(...)`, args, { timeout: 150 });
   const told = (await between()).join('\n');
   assert.match(told, new RegExp(`: note 1 \\(${name(elsewhere2)}\\) is gone from the editor`));
   assert.doesNotMatch(told, new RegExp(name(original)));
+  // So again, told between, while it has yet to end there: nothing yet of the one it replaced.
+  const [overwritten, elsewhere3] = [await file(), await file()];
+  await annotate({ action: 'add', replace: true, notes: [{ file: name(overwritten), line: 10, text: 'overwritten' }] });
+  await between();
+  await lua('_G.annotate_released = false');
+  hold();
+  await assert.rejects(annotate({ action: 'add', replace: true, notes: [{ file: name(elsewhere3), line: 20, text: 'replacing' }] }), /did not answer/);
+  await lua('vim.api.nvim_buf_delete(vim.fn.bufnr(...), { force = true })', elsewhere3);
+  const early = (await between()).join('\n');
+  await lua('_G.annotate_released = true');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const later = (await between()).join('\n');
+  assert.doesNotMatch(early + later, new RegExp(name(overwritten)));
+  assert.equal((early + later).match(new RegExp(`note 1 \\(${name(elsewhere3)}\\) is gone`, 'g'))?.length, 1);
+  // One in its place, in its file, lost: said once, between or after.
+  const same = await file();
+  await annotate({ action: 'add', replace: true, notes: [{ file: name(same), line: 10, text: 'same' }] });
+  await between();
+  await lua('_G.annotate_released = false');
+  hold();
+  await assert.rejects(annotate({ action: 'add', replace: true, notes: [{ file: name(same), line: 20, text: 'in its place' }] }), /did not answer/);
+  await lua('vim.api.nvim_buf_delete(vim.fn.bufnr(...), { force = true })', same);
+  const before = (await between()).join('\n');
+  await lua('_G.annotate_released = true');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal((before + (await between()).join('\n')).match(new RegExp(`note 1 \\(${name(same)}\\) is gone`, 'g'))?.length, 1);
+  // Refused there, it replaced nothing: the note the editor lost meanwhile is said lost once it is.
+  const kept = await file();
+  await annotate({ action: 'add', replace: true, notes: [{ file: name(kept), line: 10, text: 'kept' }] });
+  await between();
+  await lua('_G.annotate_released = false');
+  hold(true);
+  await assert.rejects(annotate({ action: 'add', replace: true, notes: [{ file: name(await file()), line: 20, text: 'refused' }] }), /did not answer/);
+  await lua('vim.api.nvim_buf_delete(vim.fn.bufnr(...), { force = true })', kept);
+  assert.deepEqual(await between(), []);
+  await lua('_G.annotate_released = true');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.match((await between()).join('\n'), new RegExp(`: note 1 \\(${name(kept)}\\) is gone from the editor`));
 });
 
 test('a replace refused leaves the notes as they were, though its notes have their texts', async () => {

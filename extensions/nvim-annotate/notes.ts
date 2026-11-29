@@ -36,6 +36,7 @@ type Epoch = { last: number; afresh: boolean };
 type Made<T> = (result: T, marks?: Marks) => Epoch | void;
 /** Notes a CALL is to remove, `by` the user or Pi, their files as `marks` had them. */
 type Removing = { notes: Note[]; by: By; marks: Marks };
+type Waiting = { removing?: Removing; asked?: Note[] };
 // Of the CALLs whose tokens are given, those that have run, and how, kept until forgotten (see
 // CALL) so that a read that fails loses nothing; and the group's marks, each with the code on its
 // line and the mark as last given it (see `drawn`); and the ids of the group's marks gone
@@ -171,9 +172,10 @@ export class Notes {
   /**
    * Changes whose CALL failed, which Neovim may have made all the same (one timed out after it
    * did): `made` once Neovim says it did, with its result. Notes one would remove are taken for
-   * removed by whoever asked once they are gone, whenever that is.
+   * removed by whoever asked once they are gone, whenever that is; those a replace was asked
+   * to replace, gone meanwhile, are held as neither until it is known whether it did.
    */
-  private pending: { token: string; made: Made<any>; removing?: Removing }[] = [];
+  private pending: ({ token: string; made: Made<any> } & Waiting)[] = [];
   /** The CALLs no longer asked about, for Neovim to forget with the next (see CALL). */
   private forget: string[] = [];
   /** What the notes are doing, each after the one before: see `queued`. */
@@ -295,7 +297,7 @@ export class Notes {
   }
 
   /** Call nvim-virtual-text's `fn` (see CALL), then `made`; or once Neovim says it did, if the call failed. */
-  private async call<T>(fn: string, args: unknown[], made: Made<T>, removing?: Removing): Promise<T> {
+  private async call<T>(fn: string, args: unknown[], made: Made<T>, waiting: Waiting = {}): Promise<T> {
     const token = String(++this.calls);
     const forget = [...this.forget];
     const pending = this.pending.map(call => call.token);
@@ -310,7 +312,7 @@ export class Notes {
         result = await run() as [true, T, Done, Writes];
       }
     } catch (error) {
-      this.pending.push({ token, made, removing });
+      this.pending.push({ token, made, ...waiting });
       throw error;
     }
     this.forget = this.forget.filter(old => !forget.includes(old));
@@ -366,7 +368,7 @@ export class Notes {
     };
     // All of them, those kept as they were: the call is checked whole before anything changes.
     try {
-      await this.call('set', [[...kept.map(([, was]) => was), ...added].map(note => note.mark)], made);
+      await this.call('set', [[...kept.map(([, was]) => was), ...added].map(note => note.mark)], made, { asked });
     } catch (error) {
       throw await this.why(added.map(note => note.mark)) ?? error;
     }
@@ -438,7 +440,7 @@ export class Notes {
         this.drop(there.filter(note => found.includes(note)), by, marks);
         this.drop(there.filter(note => !found.includes(note)), by, new Map());
       };
-      await this.call('remove', [ids], made, { notes: found, by, marks });
+      await this.call('remove', [ids], made, { removing: { notes: found, by, marks } });
     }
     return found.map(note => note.number);
   }
@@ -465,13 +467,15 @@ export class Notes {
 
   /**
    * The notes, where their code is now, and what happened to them since last asked: read in one
-   * step, so each change is either among those or already in the notes.
+   * step, so each change is either among those or already in the notes. `held`, the ids of
+   * those gone that a replace yet to end may have removed: Pi's if it did, else the editor took them.
    */
-  observe(): Promise<Changes & { notes: Placed[] }> {
+  observe(): Promise<Changes & { notes: Placed[]; held: number[] }> {
     return this.queued(async () => {
       const notes = await this.listing(), changes = this.changes;
       this.changes = { added: [], removed: [] };
-      return { notes, ...changes };
+      const held = this.pending.flatMap(call => call.asked ?? []).filter(note => !this.notes.includes(note)).map(note => note.id);
+      return { notes, held, ...changes };
     });
   }
 
@@ -553,7 +557,7 @@ export class Notes {
       this.notes = [];
       this.at = this.last = 0;
       return { last: 0, afresh: true };
-    }, { notes: all, by, marks });
+    }, { removing: { notes: all, by, marks } });
     return numbers;
   }
 }

@@ -484,7 +484,7 @@ test('a change Neovim made whose answer is lost, as when a call times out, is kn
 });
 
 test('a change Neovim makes only after the notes were read again is known for made once it is', async () => {
-  const { nvim, annotate, fire } = await attached();
+  const { nvim, annotate, fire, commands, ctx } = await attached();
   const path = await file();
   await layout(path);
   const between = async () => (await fire('turn_end', { toolResults: [{}], entries: [] }))
@@ -936,6 +936,20 @@ return call(...)`, args, { timeout: 150 });
   await lua('_G.annotate_released = true');
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.match((await between()).join('\n'), new RegExp(`: note 1 \\(${name(kept)}\\) is gone from the editor`));
+  // Removed meanwhile, by Pi or the user, and told so: not said lost as well once it is refused.
+  for (const remove of [() => annotate({ action: 'remove', note: 1 }), () => commands['nvim-annotate-remove'].handler('1', ctx)]) {
+    const removed = await file();
+    await annotate({ action: 'add', replace: true, notes: [{ file: name(removed), line: 10, text: 'removed' }] });
+    await between();
+    await lua('_G.annotate_released = false');
+    hold(true);
+    await assert.rejects(annotate({ action: 'add', replace: true, notes: [{ file: name(await file()), line: 20, text: 'refused' }] }), /did not answer/);
+    await remove();
+    const early = (await between()).join('\n');
+    await lua('_G.annotate_released = true');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.doesNotMatch(early + (await between()).join('\n'), /is gone from the editor/);
+  }
 });
 
 test('a replace refused leaves the notes as they were, though its notes have their texts', async () => {

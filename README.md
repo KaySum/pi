@@ -28,6 +28,8 @@ npm ci --omit=dev --prefix ~/.pi/agent/extensions/nvim-service
 [`nvim-refactor`](extensions/nvim-refactor/README.md) build on it and need no install.
 [`nvim-remote`](extensions/nvim-remote/README.md) reuses its RPC client to let Pi control the
 Neovim it runs inside, when started from a Neovim terminal.
+[`rex-nvim-remote`](extensions/rex-nvim-remote/README.md) does the same for a Pi sidekick runs
+in a Rex split beside Neovim.
 [`nvim-remote-kit`](extensions/nvim-remote-kit/README.md) is not an extension but what the
 extensions below share, so that each works in your Neovim the same way.
 [`nvim-virtual-text`](extensions/nvim-virtual-text/README.md) lets other extensions annotate the

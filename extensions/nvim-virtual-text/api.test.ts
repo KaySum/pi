@@ -653,6 +653,18 @@ test('a mark that cannot be drawn leaves nothing drawn, placed or updated', asyn
   assert.equal((await text.list())[0].text, 'fine');
 });
 
+test('a match is found far from its line in a long file, across the lines read at once', async () => {
+  const lines = Array.from({ length: 3000 }, (_, i) => `line ${i + 1}`);
+  lines.splice(1023, 2, 'alpha();', 'beta();');
+  const path = await file(`${lines.join('\n')}\n`);
+  await open(path);
+  await text.place({ path, match: 'alpha();\nbeta();', line: 2900, text: 'NOTE' });
+  assert.deepEqual((await text.list()).map(mark => [mark.line, mark.endLine]), [[1024, 1025]]);
+  await lua('vim.api.nvim_buf_set_lines(0, 0, 0, true, { "x", "y" })');
+  await text.place({ path, match: 'line 2999', line: 1, text: 'FAR' });
+  assert.deepEqual((await text.list()).map(mark => mark.line), [1026, 3001]);
+});
+
 test('a matched mark keeps to its lines once their text is edited, through redraws', async () => {
   const path = await file('head\ntarget\nseparator\ntarget\ntail\n');
   await open(path);

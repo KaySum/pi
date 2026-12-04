@@ -73,3 +73,14 @@ export function useCwd(pi: ExtensionAPI) {
   pi.on('session_start', (_event, ctx) => { cwd = ctx.cwd; });
   return () => cwd;
 }
+
+/**
+ * Register `tool`, of no use without the editor, inactive: offered to the model only while Pi is
+ * attached, from each attachment until it goes. The other active tools are left as they are.
+ */
+export function registerRemoteTool(pi: ExtensionAPI, tool: Parameters<ExtensionAPI['registerTool']>[0]) {
+  pi.registerTool({ ...tool, defaultActive: false });
+  const others = () => pi.getActiveTools().filter(name => name !== tool.name);
+  pi.events.on('nvim-remote:ready', () => pi.setActiveTools([...others(), tool.name]));
+  pi.events.on('nvim-remote:stopped', () => pi.setActiveTools(others()));
+}

@@ -644,8 +644,9 @@ local function columns_of(buf, needles, line)
 	return start - 1, finish
 end
 
--- The text of each buffer, as `text_of` last read it, while anything still holds it.
-local texts = setmetatable({}, { __mode = "v" })
+-- The text of each buffer, as `text_of` last read it, until the call reading it is done. Held
+-- weakly, a collection between marks dropped it, and each read the whole buffer again.
+local texts = {}
 
 -- The text of `buf`, read once to find marks' text in, until it changes: a reload looks for
 -- every mark's, and a call may place many. `lines` are trimmed when first looked at;
@@ -658,6 +659,11 @@ local function text_of(buf)
 	end
 	local raw = vim.api.nvim_buf_get_lines(buf, 0, -1, true)
 	local text = { tick = tick, n = #raw, raw = raw }
+	if next(texts) == nil then
+		vim.schedule(function()
+			texts = {}
+		end)
+	end
 	texts[buf] = text
 	text.lines = setmetatable({}, {
 		__index = function(cache, i)

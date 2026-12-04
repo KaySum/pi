@@ -31,10 +31,13 @@ async function pi({ remote = true } = {}) {
   const bus = new EventEmitter(), hooks = new EventEmitter();
   const tools: Record<string, Tool> = {}, commands: Record<string, Command> = {};
   const notes: [string, string | undefined][] = [];
+  let active: string[] = [];
   const api = {
     events: { on: (channel: string, handler: (data: unknown) => void) => bus.on(channel, handler), emit: (channel: string, data: unknown) => bus.emit(channel, data) },
     on: (event: string, handler: () => void) => hooks.on(event, handler),
     registerTool: (tool: Tool & { name: string }) => { tools[tool.name] = tool; },
+    getActiveTools: () => active,
+    setActiveTools: (names: string[]) => { active = names; },
     registerCommand: (name: string, command: Command) => { commands[name] = command; },
   } as unknown as ExtensionAPI;
   const ctx = { cwd: dir, hasUI: true, ui: { setStatus() {}, notify: (text: string, type?: string) => notes.push([text, type]) } };
@@ -46,7 +49,7 @@ async function pi({ remote = true } = {}) {
   const nvim = remote ? await ready : undefined;
   const annotate = async (params: object) => (await tools.nvim_annotate.execute('1', params, undefined, undefined, ctx)).content[0].text;
   const run = async (args: string) => { await commands['nvim-annotate'].handler(args, ctx); return notes.at(-1)!; };
-  return { nvim, annotate, run, tools, commands, ctx, notes, fire, shutdown: () => fire('session_shutdown') };
+  return { nvim, annotate, run, tools, commands, ctx, notes, fire, active: () => active, shutdown: () => fire('session_shutdown') };
 }
 
 const running = new Set<{ shutdown(): Promise<unknown> }>();
@@ -1285,8 +1288,9 @@ test('a Pi detaching leaves :PiNotes and :PiNotesRemove to another attached sinc
   await eventually(async () => await lua('return vim.fn.exists(":PiNotes") + vim.fn.exists(":PiNotesRemove")') === 0);
 });
 
-test('once Pi detaches, its notes and :PiNotes go; without Neovim the tool and command say so', async () => {
+test('once Pi detaches, its notes, :PiNotes and the tool go; without Neovim the tool is not offered and the command says so', async () => {
   const p = await pi();
+  assert.deepEqual(p.active(), ['nvim_annotate']);
   const path = await file();
   await layout(path);
   await p.annotate({ action: 'add', notes: [{ file: name(path), line: 5, text: 'a' }] });
@@ -1296,7 +1300,10 @@ test('once Pi detaches, its notes and :PiNotes go; without Neovim the tool and c
   await eventually(async () => await lua('return vim.fn.exists(":PiNotes")') === 0);
   assert.equal(await lua('return vim.fn.exists(":PiNotesRemove")'), 0);
   assert.deepEqual(await drawn(p.nvim!, path), []);
+  assert.deepEqual(p.active(), []);
   const detached = await pi({ remote: false });
+  assert.deepEqual(detached.active(), []);
+  // A call already under way as Neovim goes.
   await assert.rejects(detached.annotate({ action: 'list' }), /Pi is not attached to Neovim/);
   assert.deepEqual(await detached.run(''), ['Pi is not attached to Neovim', 'warning']);
 });

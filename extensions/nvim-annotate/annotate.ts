@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { relative } from 'node:path';
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
-import { errorText, perAttachment, useCwd, withKit } from '../nvim-remote-kit/api.ts';
+import { errorText, perAttachment, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import { Notes, type Kind, type NoteSpec, type Placed } from './notes.ts';
 
 // :PiNotes and :PiNotesRemove in Neovim, their arguments sent to Pi; gone with the attachment,
@@ -163,7 +163,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     });
   });
 
-  pi.registerTool({
+  registerRemoteTool(pi, {
     name: 'nvim_annotate',
     label: 'Neovim notes',
     promptSnippet: 'Explain code with notes in the user\'s Neovim, and walk them through it',

@@ -205,14 +205,38 @@ local function find(path)
 	return vim.iter(vim.api.nvim_list_bufs()):find(is) or -1
 end
 
+-- What is read of the editor to draw marks: by buffer, its `texts` (see `text_of`) and `layouts`
+-- (see `layout_of`); by path, the `buffers` opened (see `buffer`). Kept until the call reading
+-- them is done, as a call may draw many. Held weakly, a collection between marks dropped them,
+-- and each read them all again.
+local held
+local function hold()
+	if not held then
+		held = { texts = {}, layouts = {}, buffers = {} }
+		vim.schedule(function()
+			held = nil
+		end)
+	end
+	return held
+end
+
 -- The buffer of `spec.buf`, or of the file at `spec.path`: loaded but not listed if the user
 -- has not opened it, so marks are there when they do; and what was done for it, to undo if its
 -- mark fails (see nvim-remote-kit, installed before this).
 local function buffer(spec)
-	if spec.path then
-		return remote.kit.open(spec.path)
+	if not spec.path then
+		return vim.api.nvim_buf_is_valid(spec.buf) and spec.buf or error(("no buffer %d"):format(spec.buf), 0)
 	end
-	return vim.api.nvim_buf_is_valid(spec.buf) and spec.buf or error(("no buffer %d"):format(spec.buf), 0)
+	-- Opened once for a call's marks in a file: nothing done for the rest, none undoes it for all.
+	local buffers = hold().buffers
+	local buf = buffers[spec.path]
+	if buf and vim.api.nvim_buf_is_loaded(buf) then
+		return buf
+	end
+	local done
+	buf, done = remote.kit.open(spec.path)
+	buffers[spec.path] = buf
+	return buf, done
 end
 
 -- Columns of text in the narrowest window showing `buf`, else in the editor.
@@ -228,8 +252,12 @@ end
 -- width and 'wrap', 'linebreak' at 'breakat', 'breakindent' with 'breakindentopt' and
 -- 'showbreak', each as that window has it. Virtual lines are the buffer's, the same in every
 -- window: wrapped for the narrowest, they are whole in each, where for a wider one they would
--- be cut off in the rest.
+-- be cut off in the rest. `key` tells it from another.
 local function layout_of(buf)
+	local layouts = hold().layouts
+	if layouts[buf] then
+		return layouts[buf]
+	end
 	local narrowest, width = nil, math.huge
 	for _, win in ipairs(vim.fn.win_findbuf(buf)) do
 		local w = vim.api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
@@ -257,9 +285,11 @@ local function layout_of(buf)
 				layout.sbr = true
 			end
 		end
+		layout.key = vim.inspect(layout)
 		return layout
 	end
-	return narrowest and vim.api.nvim_win_call(narrowest, read) or read()
+	layouts[buf] = narrowest and vim.api.nvim_win_call(narrowest, read) or read()
+	return layouts[buf]
 end
 
 -- How each buffer with marks wrapped as their windows do was laid out when last looked at.
@@ -271,7 +301,7 @@ function state.relayout()
 	local now, changed = {}, false
 	for buf in pairs(state.windowed) do
 		if vim.api.nvim_buf_is_valid(buf) then
-			now[buf] = vim.inspect(layout_of(buf))
+			now[buf] = layout_of(buf).key
 			changed = changed or laid[buf] ~= now[buf]
 		end
 	end
@@ -284,7 +314,7 @@ local function measure(spec)
 	if spec.wrap == true then
 		return tostring(text_width(spec.buf))
 	elseif spec.wrap == "window" then
-		return vim.inspect(layout_of(spec.buf))
+		return layout_of(spec.buf).key
 	end
 end
 
@@ -644,24 +674,15 @@ local function columns_of(buf, needles, line)
 	return start - 1, finish
 end
 
--- The text of each buffer, as `text_of` last read it, until the call reading it is done. Held
--- weakly, a collection between marks dropped it, and each read the whole buffer again.
-local texts = {}
-
 -- The text of `buf`, read once to find marks' text in, until it changes: a reload looks for
 -- every mark's, and a call may place many. `lines` are trimmed when first looked at.
 local function text_of(buf)
-	local tick = vim.api.nvim_buf_get_changedtick(buf)
+	local texts, tick = hold().texts, vim.api.nvim_buf_get_changedtick(buf)
 	if texts[buf] and texts[buf].tick == tick then
 		return texts[buf]
 	end
 	local raw = vim.api.nvim_buf_get_lines(buf, 0, -1, true)
 	local text = { tick = tick, n = #raw, raw = raw }
-	if next(texts) == nil then
-		vim.schedule(function()
-			texts = {}
-		end)
-	end
 	texts[buf] = text
 	text.lines = setmetatable({}, {
 		__index = function(cache, i)
@@ -1077,6 +1098,7 @@ local function watch(buf)
 end
 
 -- Draw `spec` as mark `id`, over what it was. `moved`: only moved, so a `ttl` runs on as it was.
+-- `tried`: drawn apart already in this call, so it can be.
 -- The indent a mark's lines above or below its code are drawn at, with `indent = true`: that of
 -- the line they go by, as Neovim measures it. Nil for any other mark.
 local function indented(spec)
@@ -1089,9 +1111,9 @@ local function indented(spec)
 	end)
 end
 
-local function install(id, group, spec, resolve, moved)
+local function install(id, group, spec, resolve, moved, tried)
 	local old = state.marks[id]
-	if old and not moved then
+	if old and not moved and not tried then
 		-- Drawn apart first: one that cannot be drawn fails before the old is touched.
 		local trial = vim.deepcopy(spec)
 		local ns, extmarks = draw(group, trial, resolve)
@@ -1231,7 +1253,7 @@ function state.set(group, marks)
 		end
 		if not plan[i].same then
 			local given = vim.deepcopy(spec)
-			install(id, group, spec, true)
+			install(id, group, spec, true, false, true)
 			wrote(group)
 			state.marks[id].given = given
 		end
@@ -1286,11 +1308,17 @@ end
 
 --- Pad filled lines anew, but those hidden by a deletion: drawn over, they would show again.
 -- Wrap again the marks wrapped to the windows showing their buffer, which are now wider or
--- narrower; where they are now, as edits have moved them.
+-- narrower; where they are now, as edits have moved them. Not those of a buffer in no window,
+-- seen in none: once one shows it, they are, if it is not as wide as they were wrapped to.
 function state.rewrap()
 	state.prune()
+	local shown = {}
 	for id, mark in pairs(state.marks) do
-		if mark.measure and not mark.stale and vim.api.nvim_buf_is_valid(mark.spec.buf) and measure(mark.spec) ~= mark.measure then
+		local buf = mark.spec.buf
+		if shown[buf] == nil then
+			shown[buf] = vim.api.nvim_buf_is_valid(buf) and #vim.fn.win_findbuf(buf) > 0
+		end
+		if mark.measure and not mark.stale and shown[buf] and measure(mark.spec) ~= mark.measure then
 			local spec, invalid = current(mark)
 			if not invalid then
 				pcall(install, id, mark.group, spec, false, true)
@@ -1416,7 +1444,7 @@ end
 function state.reanchor(buf, late)
 	state.unanchored[buf] = nil
 	-- Reloaded, a buffer's changedtick can be the one its old text was cached at.
-	texts[buf] = nil
+	hold().texts[buf] = nil
 	local text = text_of(buf)
 	for id, mark in pairs(state.marks) do
 		if mark.spec.buf == buf then

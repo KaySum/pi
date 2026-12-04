@@ -920,6 +920,28 @@ test('wrapped to the window, lines wrap again as its width changes; to a number 
   } finally { await lua('vim.o.columns = 80'); }
 });
 
+test('wrapped to the window, a buffer in none is left as it was, until a window shows it: one opened without autocommands too', async () => {
+  const path = await file('code();\n');
+  await lua('vim.o.columns = 120; vim.cmd.edit(...)', path);
+  try {
+    await text.place({ path, line: 1, text: Array.from({ length: 40 }, (_, i) => `word${i}`).join(' '), position: 'above', wrap: 'window' });
+    const rows = async () => ((await shown(path))[0][2].virt_lines as unknown[]).length;
+    const wide = await rows();
+    await lua('vim.cmd("vsplit | vertical resize 40 | wincmd l | enew")');
+    await delay(50);
+    const narrow = await rows();
+    assert.ok(narrow > wide, `${wide} rows at 120 columns, ${narrow} at 40`);
+    await lua('vim.cmd("wincmd h | enew")');
+    await delay(50);
+    assert.equal(await rows(), narrow);
+    await lua(`vim.api.nvim_open_win(vim.fn.bufnr(...), false, { relative = 'editor', width = 60, height = 3, row = 1, col = 1, noautocmd = true })
+vim.cmd.redraw()`, path);
+    await delay(50);
+    const between = await rows();
+    assert.ok(between < narrow && between > wide, `${between} rows at 60 columns`);
+  } finally { await lua('vim.cmd("silent! only! | enew!"); vim.o.columns = 80'); }
+});
+
 test('reloaded by checktime, as autoread does, marks find their text where it now is', async () => {
   for (const columns of [false, true]) {
     const path = await file('head\ntarget\ntail\n');

@@ -3,7 +3,8 @@
 Not an extension (Pi loads nothing from this folder): what the extensions working in the Neovim
 Pi runs inside share, so that each does it the same, hardened way. Built on
 [nvim-remote](../nvim-remote/README.md); used by [nvim-point](../nvim-point/README.md),
-[nvim-virtual-text](../nvim-virtual-text/README.md) and [nvim-view](../nvim-view/README.md).
+[nvim-virtual-text](../nvim-virtual-text/README.md), [nvim-view](../nvim-view/README.md) and
+[nvim-annotate](../nvim-annotate/README.md).
 
 ## In Neovim: `remote.kit`
 
@@ -33,6 +34,7 @@ Installed in an attachment before any module that uses it (see `install` below).
 | `blocked(error)` | The mode the user is busy in, if a call failed as Neovim waits at a prompt. |
 | `errorText(error)` | An error's first line, without "Lua: ": what to show the user. |
 | `useCwd(pi)` | Pi's working directory, as of the session's start. |
+| `registerRemoteTool(pi, tool)` | Register a tool of no use without the editor, as `pi.registerTool` does but inactive: offered to the model only while Pi is attached, from each attachment until it goes. The other active tools are left as they are. |
 
 ## Development
 

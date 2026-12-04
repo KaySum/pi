@@ -649,9 +649,7 @@ end
 local texts = {}
 
 -- The text of `buf`, read once to find marks' text in, until it changes: a reload looks for
--- every mark's, and a call may place many. `lines` are trimmed when first looked at;
--- `joined` (see below) is them all, untrimmed, one string, in which `find` searches in C,
--- and `starts` where each begins in it.
+-- every mark's, and a call may place many. `lines` are trimmed when first looked at.
 local function text_of(buf)
 	local tick = vim.api.nvim_buf_get_changedtick(buf)
 	if texts[buf] and texts[buf].tick == tick then
@@ -675,21 +673,6 @@ local function text_of(buf)
 	return text
 end
 
--- `text` with `joined` and `starts`, made only once a search needs them: most marks are where
--- they were.
-local function joined(text)
-	if not text.joined then
-		text.joined, text.starts = table.concat(text.raw, "\n"), {}
-		local at = 1
-		for i, line in ipairs(text.raw) do
-			text.starts[i] = at
-			at = at + #line + 1
-		end
-		text.starts[text.n + 1] = at -- Where a line after the last would start.
-	end
-	return text
-end
-
 local function holds(lines, needles, line)
 	for i, needle in ipairs(needles) do
 		local text = lines[line + i - 1]
@@ -709,35 +692,24 @@ local function bounded(lines, needles, first, last)
 	return (first < last or #needles == 1) and on(first, needles[1]) and on(last, needles[#needles]) and true or false
 end
 
--- The line, from `from` on, that byte `at` of `joined` is on.
-local function line_of(text, at, from)
-	local lo, hi = from, text.n
-	while lo < hi do
-		local mid = math.floor((lo + hi + 1) / 2)
-		if text.starts[mid] <= at then
-			lo = mid
-		else
-			hi = mid - 1
-		end
-	end
-	return lo
-end
-
--- The lines from `first` to `last` holding `needle`, in order: those lines alone searched, in
--- C. A needle has neither newlines nor space at its ends: it is in a trimmed line just when
--- in the line.
+-- The lines from `first` to `last` holding `needle`, in order: those lines alone joined and
+-- searched, in C. A needle has neither newlines nor space at its ends: it is in a trimmed line
+-- just when in the line.
 local function occurrences(text, needle, first, last)
-	joined(text)
-	local found, from = {}, text.starts[first]
-	local window, at = text.joined:sub(from, text.starts[last + 1] - 2), 1
+	local window, found, at = table.concat(text.raw, "\n", first, last), {}, 1
+	-- `start`: where `line` begins in `window`.
+	local line, start = first, 1
 	while true do
 		local hit = window:find(needle, at, true)
 		if not hit then
 			return found
 		end
-		local line = line_of(text, from + hit - 1, first)
+		while hit > start + #text.raw[line] do
+			start, line = start + #text.raw[line] + 1, line + 1
+		end
 		table.insert(found, line)
-		at = text.starts[line + 1] - from + 1
+		start, line = start + #text.raw[line] + 1, line + 1
+		at = start
 	end
 end
 

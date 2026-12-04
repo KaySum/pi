@@ -9,7 +9,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { launch } from '../nvim-service/service.mjs';
 import { attach, connect } from '../nvim-remote/remote.ts';
 import type { Remote } from '../nvim-remote/api.ts';
-import { blocked, errorText, install, module, perAttachment, useCwd, withKit } from './api.ts';
+import { blocked, errorText, install, module, perAttachment, registerRemoteTool, useCwd, withKit } from './api.ts';
 
 const service = launch({ cwd: '/tmp', init: 'NONE', graceMs: 100, killMs: 300 });
 const { socket } = await service.ready;
@@ -247,4 +247,26 @@ test('the TypeScript helpers: one handle per attachment, a refused call\'s mode,
   assert.equal(cwd(), process.cwd());
   hooks.emit('session_start', {}, { cwd: '/somewhere' });
   assert.equal(cwd(), '/somewhere');
+});
+
+test('a tool for the editor is offered only while Pi is attached, the other tools left as they are', () => {
+  const events = new EventEmitter();
+  const registered: { name: string; defaultActive?: boolean }[] = [];
+  let active = ['read', 'bash'];
+  const pi = {
+    events: { on: (channel: string, handler: (data: unknown) => void) => events.on(channel, handler) },
+    registerTool: (tool: { name: string }) => registered.push(tool),
+    getActiveTools: () => [...active],
+    setActiveTools: (names: string[]) => { active = names; },
+  } as unknown as ExtensionAPI;
+  registerRemoteTool(pi, { name: 'editor_tool' } as never);
+  assert.equal(registered[0].defaultActive, false);
+  assert.deepEqual(active, ['read', 'bash']);
+  events.emit('nvim-remote:ready', {});
+  assert.deepEqual(active, ['read', 'bash', 'editor_tool']);
+  events.emit('nvim-remote:ready', {}); // Attached anew: offered once.
+  assert.deepEqual(active, ['read', 'bash', 'editor_tool']);
+  active = ['read'];
+  events.emit('nvim-remote:stopped', {});
+  assert.deepEqual(active, ['read']);
 });

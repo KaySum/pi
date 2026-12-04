@@ -34,6 +34,8 @@ it was about are gone, and their numbers may now be on new notes.
 
 `nvim_annotate({ action, notes?, note?, show?, replace?, text?, kind? })`
 
+Offered to the model only while Pi is attached to Neovim.
+
 | Action | Does | Needs |
 | --- | --- | --- |
 | `add` | Places notes after those there, numbered on. All of them or, if one cannot be (its file or code not there), none. Says each as `list` does, so that a `match` that found other code than meant shows; failing, says every note that cannot be placed, and why. With `show: true`, then takes you to the first note added; with `replace: true`, the notes there go, the new numbered from 1, or stay if the new cannot be placed. | `notes` |

@@ -117,6 +117,9 @@ function check(place: Place, cwd: string): Record<string, unknown> {
 }
 
 /** Pointing in the editor of `remote`, relative paths from `cwd`. */
+/** Install point.lua in this attachment, for another extension's Lua to call `remote.nvim_point.show` itself. */
+export const installPoint = (remote: Lua, options?: CallOptions) => install(remote, MODULE, options);
+
 export function point(remote: Lua, cwd = process.cwd()): Point {
   async function once(spec: Record<string, unknown>, options?: CallOptions): Promise<Pointed> {
     try {
@@ -148,10 +151,13 @@ export function point(remote: Lua, cwd = process.cwd()): Point {
         const result = await once(spec, options);
         // Only being busy passes: a file not open stays so, whatever the wait.
         if (result.shown || !('busy' in result) || Date.now() >= until) return result;
-        // No longer than the wait has left: nothing is shown once it is over.
-        await delay(Math.min(RETRY_MS, until - Date.now()), undefined, { signal: options.signal });
+        // No longer than the wait has left: nothing is shown once it is over. Over once that is
+        // waited out, whatever the clock says then (a timer can end a little before it), and once
+        // the clock is past it (one can end long after).
+        const left = until - Date.now();
+        await delay(Math.min(RETRY_MS, left), undefined, { signal: options.signal });
         if (ticket !== latest) return { ...result, superseded: true };
-        if (Date.now() >= until) return result;
+        if (left <= RETRY_MS || Date.now() >= until) return result;
       }
     },
   };

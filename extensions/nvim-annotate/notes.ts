@@ -40,7 +40,8 @@ type Removing = { notes: Note[]; by: By; marks: Marks };
 type Waiting = { removing?: Removing; asked?: Note[] };
 // Of the CALLs whose tokens are given, those that have run, and how, kept until forgotten (see
 // CALL) so that a read that fails loses nothing; and the group's marks: where each is, the code
-// on its line, and the mark as last given it (see `drawn`), which says the rest; and the ids of the group's marks gone
+// on its line, and the mark as last given it (see `drawn`), which says the rest, if `given`:
+// only a change whose answer was lost can have left it otherwise than Pi knows; and the ids of the group's marks gone
 // unasked, by the editor (see `marks`), noted from the first read on and kept until given back
 // as `seen`, those the read before said. False if nvim-virtual-text is not installed yet. All in
 // one call: neither a change nor an edit can come between what is done and where a mark is, and
@@ -49,7 +50,7 @@ const MARKS = `local calls, done = remote.nvim_annotate_calls or {}, vim.empty_d
 for _, token in ipairs(...) do
   done[token] = calls[token]
 end
-local vt, group, seen = remote.nvim_virtual_text, select(2, ...)
+local vt, group, seen, given = remote.nvim_virtual_text, select(2, ...)
 if not vt then return false end
 vt.lost = vt.lost or {}
 local lost = vt.lost[group] or {}
@@ -62,7 +63,7 @@ for i, mark in ipairs(marks) do
   local ok, lines = pcall(vim.api.nvim_buf_get_lines, mark.buf, mark.line - 1, mark.line, false)
   marks[i] = {
     key = mark.key, id = mark.id, path = mark.path, line = mark.line, endLine = mark.endLine, invalid = mark.invalid,
-    code = ok and lines[1] or '', given = vt.marks[mark.id] and vt.marks[mark.id].given,
+    code = ok and lines[1] or '', given = given and vt.marks[mark.id] and vt.marks[mark.id].given or nil,
   }
 end
 return { true, marks, done, vim.tbl_keys(lost) }`;
@@ -210,7 +211,8 @@ export class Notes {
    */
   private async marks() {
     type Reply = [true, Read[], Done, number[]];
-    const read = (): Promise<Reply | false> => this.remote.lua(MARKS, [this.pending.map(call => call.token), GROUP, this.seen]);
+    const read = (): Promise<Reply | false> =>
+      this.remote.lua(MARKS, [this.pending.map(call => call.token), GROUP, this.seen, this.pending.length > 0]);
     let result = await read();
     if (result === false) {
       await this.text.list();

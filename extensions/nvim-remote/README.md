@@ -14,7 +14,9 @@ nvim-service, quit and restart Pi: `/reload` does not reload its `.mjs` files, a
 nvim-remote says so if it finds the old ones.
 
 Detection is `$NVIM`, which Neovim sets to its socket in every terminal it starts. A Pi
-started by sidekick inside tmux or zellij is not under Neovim and does not attach. Neither
+started by sidekick inside tmux or zellij is not under Neovim and does not attach; one in a
+Rex split does, through [rex-nvim-remote](../rex-nvim-remote/README.md), which serves this same
+contract with `serve` from `serve.ts`. Neither
 does a Pi started by an attached one (from its bash tool, say), which inherits `$NVIM`: the
 attached Pi marks itself in `PI_NVIM_REMOTE`.
 

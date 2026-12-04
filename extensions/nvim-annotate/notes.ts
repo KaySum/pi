@@ -24,8 +24,9 @@ export type Changes = { added: Note[]; removed: Removed[] };
 export type Placed = Note & { line: number; endLine: number; code: string; hidden?: true };
 
 const GROUP = 'nvim-annotate';
-/** The group's marks by key, each with the code on its line (see MARKS). */
-type Marks = Map<string | undefined, VirtualPlaced & { code: string; given?: Mark }>;
+/** The group's marks by key, where each is, with the code on its line (see MARKS). */
+type Read = Pick<VirtualPlaced, 'key' | 'id' | 'path' | 'line' | 'endLine' | 'invalid'> & { code: string; given?: Mark };
+type Marks = Map<string | undefined, Read>;
 /** Of the CALLs asked about, those that have run: how, and when among the others (see CALL). */
 type Done = Record<string, { ok: boolean; result?: unknown; made: number; during?: string; writes: Writes }> | [];
 /** How many changes had been asked of the group's marks as a CALL started, and as it ended (see CALL). */
@@ -38,8 +39,8 @@ type Made<T> = (result: T, marks?: Marks) => Epoch | void;
 type Removing = { notes: Note[]; by: By; marks: Marks };
 type Waiting = { removing?: Removing; asked?: Note[] };
 // Of the CALLs whose tokens are given, those that have run, and how, kept until forgotten (see
-// CALL) so that a read that fails loses nothing; and the group's marks, each with the code on its
-// line and the mark as last given it (see `drawn`); and the ids of the group's marks gone
+// CALL) so that a read that fails loses nothing; and the group's marks: where each is, the code
+// on its line, and the mark as last given it (see `drawn`), which says the rest; and the ids of the group's marks gone
 // unasked, by the editor (see `marks`), noted from the first read on and kept until given back
 // as `seen`, those the read before said. False if nvim-virtual-text is not installed yet. All in
 // one call: neither a change nor an edit can come between what is done and where a mark is, and
@@ -57,10 +58,12 @@ for _, id in ipairs(seen) do
   lost[id] = nil
 end
 local marks = vt.list(group, {})
-for _, mark in ipairs(marks) do
+for i, mark in ipairs(marks) do
   local ok, lines = pcall(vim.api.nvim_buf_get_lines, mark.buf, mark.line - 1, mark.line, false)
-  mark.code = ok and lines[1] or ''
-  mark.given = vt.marks[mark.id] and vt.marks[mark.id].given
+  marks[i] = {
+    key = mark.key, id = mark.id, path = mark.path, line = mark.line, endLine = mark.endLine, invalid = mark.invalid,
+    code = ok and lines[1] or '', given = vt.marks[mark.id] and vt.marks[mark.id].given,
+  }
 end
 return { true, marks, done, vim.tbl_keys(lost) }`;
 // Call nvim-virtual-text's `fn` with the arguments after it, as its own calls are made; the last,
@@ -206,14 +209,13 @@ export class Notes {
    * read again, is forgotten: it would otherwise be given again, and fail, with every add.
    */
   private async marks() {
-    type Read = [true, (VirtualPlaced & { code: string; given?: Mark })[], Done, number[]] | false;
-    const read = (): Promise<Read> => this.remote.lua(MARKS, [this.pending.map(call => call.token), GROUP, this.seen]);
+    const read = (): Promise<[true, Read[], Done, number[]] | false> => this.remote.lua(MARKS, [this.pending.map(call => call.token), GROUP, this.seen]);
     let result = await read();
     if (result === false) {
       await this.text.list();
       result = await read();
     }
-    const [, placed, done, lost]: Exclude<Read, false> = result || [true, [], {}, []];
+    const [, placed, done, lost] = result || [true, [], {}, []];
     const marks: Marks = new Map(placed.map(mark => [mark.key, mark]));
     this.settle(done, marks);
     // Given back only with no change waiting: one made since, not yet known, may have added those lost.

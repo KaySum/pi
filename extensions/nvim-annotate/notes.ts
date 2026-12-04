@@ -209,13 +209,14 @@ export class Notes {
    * read again, is forgotten: it would otherwise be given again, and fail, with every add.
    */
   private async marks() {
-    const read = (): Promise<[true, Read[], Done, number[]] | false> => this.remote.lua(MARKS, [this.pending.map(call => call.token), GROUP, this.seen]);
+    type Reply = [true, Read[], Done, number[]];
+    const read = (): Promise<Reply | false> => this.remote.lua(MARKS, [this.pending.map(call => call.token), GROUP, this.seen]);
     let result = await read();
     if (result === false) {
       await this.text.list();
       result = await read();
     }
-    const [, placed, done, lost] = result || [true, [], {}, []];
+    const [, placed, done, lost]: Reply = result || [true, [], {}, []];
     const marks: Marks = new Map(placed.map(mark => [mark.key, mark]));
     this.settle(done, marks);
     // Given back only with no change waiting: one made since, not yet known, may have added those lost.

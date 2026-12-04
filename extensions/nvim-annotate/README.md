@@ -27,6 +27,8 @@ Pi is told when its notes change in the editor without it: removed by you, gone 
 code deleted, or their buffer wiped), hidden while their lines are deleted, or back. Once, before it next thinks
 (as a run starts, or between its steps), in one short message with the notes there now, shown in
 the chat too. It is told only what happened, never why; nor of its own changes, which it knows.
+If Pi replaces or clears its notes before it is told of a change, it is never told of it: the notes
+it was about are gone, and their numbers may now be on new notes.
 
 ## The tool
 

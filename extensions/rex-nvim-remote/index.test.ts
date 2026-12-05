@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { launch } from '../nvim-service/service.mjs';
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
@@ -142,9 +142,12 @@ test('a socket path lsof escapes is found as it is on disk', async () => {
   const dir = mkdtempSync('/tmp/rnr-'); // Short: socket paths are limited to about 104 bytes.
   after(() => rmSync(dir, { recursive: true, force: true }));
   const { socketOf } = await import('./index.ts');
-  const names = ['back\\slash', 'line\nbreak', 'tab\there', 'ctl\x01a', 'caret^Ax', 'del\x7fx', 'lit\\nx', 'hi éλ'];
+  const names = ['back\\slash', 'line\nbreak', 'tab\there', 'ctl\x01a', 'caret^Ax', 'del\x7fx', 'lit\\nx', 'hi éλ', 'nel\u0085x',
+    // A literal ^X beside a control character lsof also writes as ^X, and an escaped directory.
+    'lit^A-ctl\x02', 'ctl\x01-lit^B', 'lit^^-esc\x1b', 'd^A\x01/s'];
   await Promise.all(names.map(async (name, i) => {
     const socket = join(dir, `${i}${name}`);
+    mkdirSync(dirname(socket), { recursive: true });
     const nvim = spawn('nvim', ['--clean', '--headless', '--listen', socket], { stdio: 'ignore' });
     after(() => nvim.kill());
     for (let n = 0; n < 100 && await socketOf(nvim.pid!) !== socket; n++) await new Promise(r => setTimeout(r, 30));

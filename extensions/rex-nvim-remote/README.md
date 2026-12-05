@@ -9,7 +9,9 @@ does nothing.
 Needs nvim-remote, and the `pi_nvim` action in `~/.config/rex/pi/nvim_remote.lua`. It answers with
 the pid of the Neovim that sidekick's agent belongs to, else of the first Neovim in the same tab.
 Pi finds the socket that Neovim, or since 0.10 its `--embed` server, listens on with `lsof`.
-Nothing in Neovim's config is needed.
+Nothing in Neovim's config is needed. lsof escapes some characters in names, so a socket named
+with a backslash, newline or other control character is found by listing its directory: in one
+that can't be listed, only passed through, it is not found.
 
 Before every prompt it asks Rex again, so Pi follows a move to another Neovim (`<leader>as`
 there). `/nvim-remote` and `/nvim-remote reconnect` work as in nvim-remote. Since

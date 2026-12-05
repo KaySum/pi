@@ -10,17 +10,17 @@ import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import register from './index.ts';
 
 const editors = [launch({ cwd: '/tmp', init: 'NONE', graceMs: 100, killMs: 300 }), launch({ cwd: '/tmp', init: 'NONE', graceMs: 100, killMs: 300 })];
-const [first, second] = await Promise.all(editors.map(async e => (await e.ready).socket));
+const [first, second] = await Promise.all(editors.map(e => e.ready));
 after(() => Promise.all(editors.map(e => e.stop())));
 
-// A `rex` that answers `agent_nvim` with $FAKE_REX_REPLY.
+// A `rex` that answers `pi_nvim` with $FAKE_REX_REPLY.
 const bin = mkdtempSync(join(tmpdir(), 'fake-rex-'));
 after(() => rmSync(bin, { recursive: true, force: true }));
 writeFileSync(join(bin, 'rex'), '#!/bin/sh\nprintf "%s" "$FAKE_REX_REPLY"\n');
 chmodSync(join(bin, 'rex'), 0o755);
 process.env.PATH = `${bin}:${process.env.PATH}`;
 
-const answer = (socket?: string) => { process.env.FAKE_REX_REPLY = JSON.stringify(socket ? { socket } : {}); };
+const answer = (editor?: { pid: number }) => { process.env.FAKE_REX_REPLY = JSON.stringify(editor ? { pid: editor.pid } : {}); };
 const clean = () => {
   delete process.env.NVIM; delete process.env.PI_NVIM_REMOTE;
   process.env.REX_BLOCK = 'block:agent';
@@ -52,20 +52,20 @@ test('outside Rex, or in a Neovim terminal (nvim-remote attaches there), it does
   assert.deepEqual(outside.commands, {});
 
   process.env.REX_BLOCK = 'block:agent';
-  process.env.NVIM = first;
+  process.env.NVIM = first.socket;
   const inNvim = fakePi();
   register(inNvim.pi);
   assert.deepEqual(inNvim.commands, {});
 });
 
-test('in an agent split it attaches to the Neovim Rex names, for extensions built on nvim-remote', async () => {
+test('in a Rex pane it attaches to the Neovim Rex names, finding its socket by pid, for extensions built on nvim-remote', async () => {
   const fake = fakePi();
   const nvim = useRemote(fake.pi);
   register(fake.pi);
   const ready = fake.ready();
   await fake.fire('session_start');
   const remote = await ready;
-  assert.equal(remote.info.socket, first);
+  assert.equal(remote.info.socket, first.socket);
   assert.equal(remote.info.terminal, undefined);
   assert.equal(nvim(), remote);
   assert.equal(await remote.lua('return remote.cwd'), '/work');
@@ -93,7 +93,7 @@ test('before a prompt it follows the agent to another Neovim, and stays put othe
   answer(second);
   await fake.fire('before_agent_start');
   assert.equal(before.closed, true);
-  assert.equal(nvim()?.info.socket, second);
+  assert.equal(nvim()?.info.socket, second.socket);
 
   answer(); // The agent's Neovim is gone: keep what there is.
   const current = nvim();
@@ -110,4 +110,15 @@ test('in a Rex pane with no Neovim it stays quiet until asked', async () => {
   await fake.commands['nvim-remote'].handler('', fake.ctx);
   assert.deepEqual(fake.notes, [['Not attached to Neovim: no Neovim found. Run /nvim-remote reconnect.', 'warning']]);
   await fake.fire('session_shutdown');
+});
+
+test('a Neovim with a TUI is found by the server its pid started', async () => {
+  // As since 0.10: Rex sees the TUI's pid; the socket is its --embed child's.
+  const { spawn } = await import('node:child_process');
+  const socket = join(bin, 'tui.sock');
+  const tui = spawn('sh', ['-c', `nvim --clean --headless --listen ${socket} & wait`], { detached: true, stdio: 'ignore' });
+  after(() => process.kill(-tui.pid!));
+  const { socketOf } = await import('./index.ts');
+  for (let i = 0; i < 100 && await socketOf(tui.pid!) !== socket; i++) await new Promise(r => setTimeout(r, 30));
+  assert.equal(await socketOf(tui.pid!), socket);
 });

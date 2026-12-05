@@ -25,7 +25,11 @@ const CODES: Record<string, string> = { '\b': '\\b', '\f': '\\f', '\n': '\\n', '
 export const lsofName = (name: string) => name.replace(/[\x00-\x1f\x7f-\x9f\\]/g, c => CODES[c]
   ?? (c < ' ' ? `^${String.fromCharCode(c.charCodeAt(0) + 64)}` : [...Buffer.from(c)].map(b => `\\x${b.toString(16)}`).join('')));
 
-const entries = (dir: string) => { try { return readdirSync(dir || '/'); } catch { return []; } };
+/** The entries of `dir` that lsof writes as `part`; in one that can't be listed, but may be passed through, `part` as written. */
+function matching(dir: string, part: string) {
+  try { return readdirSync(dir || '/').filter(entry => lsofName(entry) === part); }
+  catch { return [part]; }
+}
 
 /**
  * The paths an lsof name stands for. Writing a name is exact but reading it back is not, as a
@@ -34,9 +38,7 @@ const entries = (dir: string) => { try { return readdirSync(dir || '/'); } catch
 export function lsofPaths(name: string): string[] {
   let paths = [''];
   for (const part of name.split('/').slice(1)) {
-    paths = paths.flatMap(dir => /[\\^]/.test(part)
-      ? entries(dir).filter(entry => lsofName(entry) === part).map(entry => `${dir}/${entry}`)
-      : [`${dir}/${part}`]);
+    paths = paths.flatMap(dir => (/[\\^]/.test(part) ? matching(dir, part) : [part]).map(entry => `${dir}/${entry}`));
   }
   return paths;
 }

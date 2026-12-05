@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import { promisify } from 'node:util';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { connect } from '../nvim-remote/remote.ts';
@@ -18,17 +19,26 @@ async function serves(socket: string, pids: string[]) {
   } catch { return false; }
 }
 
-const ESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+const CODES: Record<string, string> = { '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\\': '\\\\' };
+
+/** A file name as lsof writes it: \ and \b \f \n \r \t with a backslash, C0 controls as ^X, DEL and C1 as \xNN bytes. */
+export const lsofName = (name: string) => name.replace(/[\x00-\x1f\x7f-\x9f\\]/g, c => CODES[c]
+  ?? (c < ' ' ? `^${String.fromCharCode(c.charCodeAt(0) + 64)}` : [...Buffer.from(c)].map(b => `\\x${b.toString(16)}`).join('')));
+
+const entries = (dir: string) => { try { return readdirSync(dir || '/'); } catch { return []; } };
 
 /**
- * The paths an lsof name can stand for. lsof writes \ and \b \f \n \r \t with a backslash and other
- * bytes as \xNN, which decode exactly; but control characters as ^X, which a literal ^ makes
- * ambiguous, so both readings are given.
+ * The paths an lsof name stands for. Writing a name is exact but reading it back is not, as a
+ * literal ^ is not escaped: so a segment with an escape is matched against what its directory holds.
  */
 export function lsofPaths(name: string): string[] {
-  const path = name.replace(/\\(x[0-9a-fA-F]{2}|.)/g, (_, e: string) =>
-    e.length === 3 ? String.fromCharCode(parseInt(e.slice(1), 16)) : ESCAPES[e] ?? e);
-  return [...new Set([path, path.replace(/\^([@-_])/g, (_, c: string) => String.fromCharCode(c.charCodeAt(0) - 64))])];
+  let paths = [''];
+  for (const part of name.split('/').slice(1)) {
+    paths = paths.flatMap(dir => /[\\^]/.test(part)
+      ? entries(dir).filter(entry => lsofName(entry) === part).map(entry => `${dir}/${entry}`)
+      : [`${dir}/${part}`]);
+  }
+  return paths;
 }
 
 /**

@@ -154,3 +154,18 @@ test('a socket path lsof escapes is found as it is on disk', async () => {
     assert.equal(await socketOf(nvim.pid!), socket, JSON.stringify(name));
   }));
 });
+
+test("a literal ^ socket in a directory that can't be listed, only passed through, is found", async () => {
+  const { spawn } = await import('node:child_process');
+  const { chmodSync: chmod, readdirSync } = await import('node:fs');
+  const dir = mkdtempSync('/tmp/rnr-');
+  after(() => { chmod(dir, 0o700); rmSync(dir, { recursive: true, force: true }); });
+  const socket = join(dir, 'n^A.sock');
+  const nvim = spawn('nvim', ['--clean', '--headless', '--listen', socket], { stdio: 'ignore' });
+  after(() => nvim.kill());
+  const { socketOf } = await import('./index.ts');
+  for (let n = 0; n < 100 && await socketOf(nvim.pid!) !== socket; n++) await new Promise(r => setTimeout(r, 30));
+  chmod(dir, 0o300);
+  assert.throws(() => readdirSync(dir), { code: 'EACCES' });
+  assert.equal(await socketOf(nvim.pid!), socket);
+});

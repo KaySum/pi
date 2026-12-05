@@ -136,3 +136,18 @@ test("a plugin's own socket, listed before Neovim's server, is passed over", asy
   assert.equal(listed[0], `n${plugin}`);
   assert.equal(await socketOf(nvim.pid!), server);
 });
+
+test('a socket path lsof escapes is found as it is on disk', async () => {
+  const { spawn } = await import('node:child_process');
+  const dir = mkdtempSync('/tmp/rnr-'); // Short: socket paths are limited to about 104 bytes.
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const { socketOf } = await import('./index.ts');
+  const names = ['back\\slash', 'line\nbreak', 'tab\there', 'ctl\x01a', 'caret^Ax', 'del\x7fx', 'lit\\nx', 'hi éλ'];
+  await Promise.all(names.map(async (name, i) => {
+    const socket = join(dir, `${i}${name}`);
+    const nvim = spawn('nvim', ['--clean', '--headless', '--listen', socket], { stdio: 'ignore' });
+    after(() => nvim.kill());
+    for (let n = 0; n < 100 && await socketOf(nvim.pid!) !== socket; n++) await new Promise(r => setTimeout(r, 30));
+    assert.equal(await socketOf(nvim.pid!), socket, JSON.stringify(name));
+  }));
+});

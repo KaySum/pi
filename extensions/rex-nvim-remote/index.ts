@@ -27,12 +27,10 @@ export default function (pi: ExtensionAPI) {
   // In a Neovim terminal nvim-remote attaches through $NVIM; this is for Pi in a Rex pane.
   const block = process.env.REX_BLOCK;
   if (!block || process.env.NVIM) return;
-  const sockets = new Map<number, string | undefined>();
+  // Not cached: a Neovim can start, stop or move its socket without changing pid.
   async function resolve() {
     const pid = await paneNvim(block!);
-    if (pid === undefined) return;
-    if (!sockets.has(pid)) sockets.set(pid, await socketOf(pid));
-    return sockets.get(pid);
+    return pid === undefined ? undefined : socketOf(pid);
   }
   // Sidekick can move the agent to another Neovim, so ask Rex again before every prompt.
   serve(pi, `rex:${block}`, resolve, { refresh: true });

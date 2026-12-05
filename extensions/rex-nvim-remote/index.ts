@@ -18,6 +18,19 @@ async function serves(socket: string, pids: string[]) {
   } catch { return false; }
 }
 
+const ESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+
+/**
+ * The paths an lsof name can stand for. lsof writes \ and \b \f \n \r \t with a backslash and other
+ * bytes as \xNN, which decode exactly; but control characters as ^X, which a literal ^ makes
+ * ambiguous, so both readings are given.
+ */
+export function lsofPaths(name: string): string[] {
+  const path = name.replace(/\\(x[0-9a-fA-F]{2}|.)/g, (_, e: string) =>
+    e.length === 3 ? String.fromCharCode(parseInt(e.slice(1), 16)) : ESCAPES[e] ?? e);
+  return [...new Set([path, path.replace(/\^([@-_])/g, (_, c: string) => String.fromCharCode(c.charCodeAt(0) - 64))])];
+}
+
 /**
  * The socket the Neovim at `pid` listens on. Since 0.10 that pid is the TUI and its `--embed`
  * child is the server, so both are looked at.
@@ -25,7 +38,7 @@ async function serves(socket: string, pids: string[]) {
 export async function socketOf(pid: number): Promise<string | undefined> {
   const pids = [String(pid), ...(await output('pgrep', ['-P', String(pid)])).split('\n').filter(Boolean)];
   const files = await output('lsof', ['-a', '-p', pids.join(','), '-U', '-Fn']);
-  const paths = new Set(files.split('\n').filter(line => line.startsWith('n/')).map(line => line.slice(1)));
+  const paths = new Set(files.split('\n').filter(line => line.startsWith('n/')).flatMap(line => lsofPaths(line.slice(1))));
   // All at once, the first to answer wins: a socket that never answers costs nothing then.
   return Promise.any([...paths].map(async path => {
     if (await serves(path, pids)) return path;

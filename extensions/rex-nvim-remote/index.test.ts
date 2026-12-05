@@ -122,3 +122,17 @@ test('a Neovim with a TUI is found by the server its pid started', async () => {
   for (let i = 0; i < 100 && await socketOf(tui.pid!) !== socket; i++) await new Promise(r => setTimeout(r, 30));
   assert.equal(await socketOf(tui.pid!), socket);
 });
+
+test("a plugin's own socket, listed before Neovim's server, is passed over", async () => {
+  const { spawn, execFileSync } = await import('node:child_process');
+  const plugin = join(bin, 'plugin.sock'), server = join(bin, 'server.sock');
+  // The server's socket is closed and opened again after the plugin's, so lsof lists the plugin's first.
+  const setup = `vim.fn.serverstop(vim.v.servername); P = vim.uv.new_pipe(); P:bind('${plugin}'); P:listen(1, function() end); vim.fn.serverstart('${server}')`;
+  const nvim = spawn('nvim', ['--clean', '--headless', '-c', `lua ${setup}`], { stdio: 'ignore' });
+  after(() => nvim.kill());
+  const { socketOf } = await import('./index.ts');
+  for (let i = 0; i < 100 && await socketOf(nvim.pid!) !== server; i++) await new Promise(r => setTimeout(r, 30));
+  const listed = execFileSync('lsof', ['-a', '-p', String(nvim.pid), '-U', '-Fn'], { encoding: 'utf8' }).split('\n').filter(l => l.startsWith('n/'));
+  assert.equal(listed[0], `n${plugin}`);
+  assert.equal(await socketOf(nvim.pid!), server);
+});

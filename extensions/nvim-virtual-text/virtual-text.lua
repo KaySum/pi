@@ -107,12 +107,14 @@ if not state then
 	-- (numbers, signs as they come and go, folds), setcellwidths(), an option set where no
 	-- OptionSet is fired (by an ftplugin, or any autocommand not nested). Looked at once each
 	-- window showing marks wrapped as their windows do has been drawn, as its gutter is only known
-	-- by then (see `state.relayout`).
-	local looking = false
+	-- by then (see `state.relayout`). Only the buffers drawn since: one in no window is wrapped
+	-- once one shows it (see `state.rewrap`), and a window whose layout changes is drawn again.
+	local looking = {}
 	local function look()
-		looking = false
+		local drawn = looking
+		looking = {}
 		-- rewrap() redraws only marks whose layout is not as measured.
-		if not state.closed and state.relayout() then
+		if not state.closed and state.relayout(drawn) then
 			rewrap()
 		end
 	end
@@ -120,9 +122,11 @@ if not state then
 	local drawing = vim.api.nvim_create_namespace(("nvim-virtual-text-widths.%d"):format(remote.channel))
 	vim.api.nvim_set_decoration_provider(drawing, {
 		on_win = function(_, _, buf)
-			if not looking and not state.closed and state.windowed[buf] then
-				looking = true
-				vim.schedule(look)
+			if not state.closed and state.windowed[buf] then
+				if not next(looking) then
+					vim.schedule(look)
+				end
+				looking[buf] = true
 			end
 			return false
 		end,
@@ -206,7 +210,8 @@ local function find(path)
 end
 
 -- What is read of the editor to draw marks: by buffer, its `texts` (see `text_of`), `layouts`
--- (see `layout_of`) and `stops` (see `stops_of`); by path, the `buffers` opened (see `buffer`).
+-- (see `layout_of`) and `stops` (see `stops_of`); by path, the `buffers` opened (see `buffer`);
+-- and how all text is `drawn` (see `layout_of`).
 -- Kept until the call reading them is done, as a call may draw many. Held weakly, a collection
 -- between marks dropped them, and each read them all again.
 local held
@@ -239,6 +244,17 @@ local function buffer(spec)
 	return buf, done
 end
 
+-- The widths between `buf`'s tab stops: its 'vartabstop' when it is set, else its 'tabstop'.
+local function stops_of(buf)
+	local stops = hold().stops
+	if not stops[buf] then
+		-- Read so, not by nvim_get_option_value, which goes to a buffer not current to read it.
+		local widths = vim.tbl_map(tonumber, vim.split(vim.fn.getbufvar(buf, "&vartabstop"), ",", { trimempty = true }))
+		stops[buf] = #widths > 0 and widths or { vim.fn.getbufvar(buf, "&tabstop") }
+	end
+	return stops[buf]
+end
+
 -- Columns of text in the narrowest window showing `buf`, else in the editor.
 local function text_width(buf)
 	local width = 0
@@ -265,52 +281,61 @@ local function layout_of(buf)
 			narrowest, width = win, w
 		end
 	end
-	local function read()
-		local layout = { width = narrowest and width or vim.o.columns, breakat = vim.o.breakat, shift = 0, min = 20 }
-		-- The buffer's tab stops, which tabs and the code's indent are measured by.
-		layout.tabstop, layout.vartabstop = vim.bo[buf].tabstop, vim.bo[buf].vartabstop
-		-- And how characters are drawn and how wide: ambiguous ones, such as '·', and emoji; any
-		-- given widths by setcellwidths(); and as what ('display' "uhex", 'isprint').
-		layout.ambiwidth, layout.emoji = vim.o.ambiwidth, vim.o.emoji
-		layout.cellwidths = vim.inspect(vim.fn.getcellwidths())
-		layout.display, layout.isprint = vim.o.display, vim.o.isprint
-		local o = narrowest and vim.o or vim.go
-		layout.wrap, layout.linebreak, layout.showbreak = o.wrap, o.linebreak, o.showbreak
-		layout.breakindent = o.breakindent
-		for _, item in ipairs(vim.split(o.breakindentopt, ",", { trimempty = true })) do
-			local key, value = item:match("^(%a+):?(-?%d*)$")
-			if key == "shift" or key == "min" then
-				layout[key] = tonumber(value) or layout[key]
-			elseif key == "sbr" then
-				layout.sbr = true
-			end
+	-- Each option as that window has it, or with none as set globally, read without going to it.
+	local get, global = vim.api.nvim_get_option_value, {}
+	local scope = narrowest and { win = narrowest } or { scope = "global" }
+	local layout = { width = narrowest and width or vim.o.columns, breakat = get("breakat", global), shift = 0, min = 20 }
+	layout.wrap, layout.linebreak = get("wrap", scope), get("linebreak", scope)
+	layout.showbreak, layout.breakindent = get("showbreak", scope), get("breakindent", scope)
+	for _, item in ipairs(vim.split(get("breakindentopt", scope), ",", { trimempty = true })) do
+		local key, value = item:match("^(%a+):?(-?%d*)$")
+		if key == "shift" or key == "min" then
+			layout[key] = tonumber(value) or layout[key]
+		elseif key == "sbr" then
+			layout.sbr = true
 		end
-		layout.key = vim.inspect(layout)
-		-- 'breakat' as a set, by character.
-		layout.breaks = {}
-		for _, char in ipairs(vim.fn.split(layout.breakat, "\\zs")) do
-			layout.breaks[char] = true
-		end
-		return layout
 	end
-	layouts[buf] = narrowest and vim.api.nvim_win_call(narrowest, read) or read()
-	return layouts[buf]
+	-- And, in its key, the rest of how its text is drawn: its buffer's tab stops, which tabs and
+	-- the code's indent are measured by; how wide ambiguous characters, such as '·', and emoji
+	-- are, and any given widths by setcellwidths(); and as what ('display' "uhex", 'isprint').
+	local held = hold()
+	held.drawn = held.drawn or table.concat({
+		get("ambiwidth", global), tostring(get("emoji", global)), vim.inspect(vim.fn.getcellwidths()),
+		get("display", global), get("isprint", global),
+	}, "\n")
+	layout.key = table.concat({
+		layout.width, layout.breakat, tostring(layout.wrap), tostring(layout.linebreak), layout.showbreak,
+		tostring(layout.breakindent), layout.shift, layout.min, tostring(layout.sbr),
+		table.concat(stops_of(buf), ","), held.drawn,
+	}, "\n")
+	-- 'breakat' as a set, by character.
+	layout.breaks = {}
+	for char in layout.breakat:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+		layout.breaks[char] = true
+	end
+	layouts[buf] = layout
+	return layout
 end
 
 -- How each buffer with marks wrapped as their windows do was laid out when last looked at.
 local laid = {}
 
--- Whether how any such buffer is laid out (see `layout_of`) has changed since last looked at,
--- however it changed: its marks are then to be wrapped again.
-function state.relayout()
-	local now, changed = {}, false
-	for buf in pairs(state.windowed) do
-		if vim.api.nvim_buf_is_valid(buf) then
-			now[buf] = layout_of(buf).key
-			changed = changed or laid[buf] ~= now[buf]
+-- Whether how any of the buffers `bufs` with such marks is laid out (see `layout_of`) has
+-- changed since last looked at, however it changed: its marks are then to be wrapped again.
+function state.relayout(bufs)
+	for buf in pairs(laid) do
+		if not state.windowed[buf] then
+			laid[buf] = nil
 		end
 	end
-	laid = now
+	local changed = false
+	for buf in pairs(bufs) do
+		if state.windowed[buf] and vim.api.nvim_buf_is_valid(buf) then
+			local key = layout_of(buf).key
+			changed = changed or laid[buf] ~= key
+			laid[buf] = key
+		end
+	end
 	return changed
 end
 
@@ -321,16 +346,6 @@ local function measure(spec)
 	elseif spec.wrap == "window" then
 		return layout_of(spec.buf).key
 	end
-end
-
--- The widths between `buf`'s tab stops: its 'vartabstop' when it is set, else its 'tabstop'.
-local function stops_of(buf)
-	local stops = hold().stops
-	if not stops[buf] then
-		local widths = vim.tbl_map(tonumber, vim.split(vim.bo[buf].vartabstop, ",", { trimempty = true }))
-		stops[buf] = #widths > 0 and widths or { vim.bo[buf].tabstop }
-	end
-	return stops[buf]
 end
 
 -- Cells a tab at column `col` takes: to its next stop, the widths `stops` in turn, then the

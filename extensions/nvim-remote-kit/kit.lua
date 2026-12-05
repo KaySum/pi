@@ -46,13 +46,18 @@ function kit.say(texts, level)
 	end
 end
 
+-- `buf`'s 'buftype': read so, not by vim.bo, which goes to a buffer not current to read it.
+local function buftype(buf)
+	return vim.fn.getbufvar(buf, "&buftype")
+end
+
 --- Whether `win` is a window of the user's own work: no float, showing a file's buffer (not
 --- Pi's terminal, help, a list…).
 function kit.shows_file(win)
 	return win ~= 0
 		and vim.api.nvim_win_is_valid(win)
 		and vim.api.nvim_win_get_config(win).relative == ""
-		and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == ""
+		and buftype(vim.api.nvim_win_get_buf(win)) == ""
 end
 
 --- This tab's windows, the one the user is in first, then the one they came from.
@@ -128,12 +133,12 @@ function kit.open(path)
 		error(("cannot read: %s"):format(path), 0)
 	end
 	local buf = vim.fn.bufadd(path)
-	if vim.bo[buf].buftype ~= "" then
+	if buftype(buf) ~= "" then
 		error(("not a file: %s"):format(path), 0)
 	end
 	local done = kit.load(buf, existed)
 	-- The user's autocommands, as it was read, may have made it a buffer of another kind.
-	if vim.bo[buf].buftype ~= "" then
+	if buftype(buf) ~= "" then
 		kit.undo(buf, done)
 		error(("not a file: %s"):format(path), 0)
 	end

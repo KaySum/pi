@@ -107,12 +107,14 @@ if not state then
 	-- (numbers, signs as they come and go, folds), setcellwidths(), an option set where no
 	-- OptionSet is fired (by an ftplugin, or any autocommand not nested). Looked at once each
 	-- window showing marks wrapped as their windows do has been drawn, as its gutter is only known
-	-- by then (see `state.relayout`).
-	local looking = false
+	-- by then (see `state.relayout`). Only the buffers drawn since: one in no window is wrapped
+	-- once one shows it (see `state.rewrap`), and a window whose layout changes is drawn again.
+	local looking = {}
 	local function look()
-		looking = false
+		local drawn = looking
+		looking = {}
 		-- rewrap() redraws only marks whose layout is not as measured.
-		if not state.closed and state.relayout() then
+		if not state.closed and state.relayout(drawn) then
 			rewrap()
 		end
 	end
@@ -120,9 +122,11 @@ if not state then
 	local drawing = vim.api.nvim_create_namespace(("nvim-virtual-text-widths.%d"):format(remote.channel))
 	vim.api.nvim_set_decoration_provider(drawing, {
 		on_win = function(_, _, buf)
-			if not looking and not state.closed and state.windowed[buf] then
-				looking = true
-				vim.schedule(look)
+			if not state.closed and state.windowed[buf] then
+				if not next(looking) then
+					vim.schedule(look)
+				end
+				looking[buf] = true
 			end
 			return false
 		end,
@@ -205,14 +209,50 @@ local function find(path)
 	return vim.iter(vim.api.nvim_list_bufs()):find(is) or -1
 end
 
+-- What is read of the editor to draw marks: by buffer, its `texts` (see `text_of`), `layouts`
+-- (see `layout_of`) and `stops` (see `stops_of`); by path, the `buffers` opened (see `buffer`);
+-- and how all text is `drawn` (see `layout_of`).
+-- Kept until the call reading them is done, as a call may draw many. Held weakly, a collection
+-- between marks dropped them, and each read them all again.
+local held
+local function hold()
+	if not held then
+		held = { texts = {}, layouts = {}, stops = {}, buffers = {} }
+		vim.schedule(function()
+			held = nil
+		end)
+	end
+	return held
+end
+
 -- The buffer of `spec.buf`, or of the file at `spec.path`: loaded but not listed if the user
 -- has not opened it, so marks are there when they do; and what was done for it, to undo if its
 -- mark fails (see nvim-remote-kit, installed before this).
 local function buffer(spec)
-	if spec.path then
-		return remote.kit.open(spec.path)
+	if not spec.path then
+		return vim.api.nvim_buf_is_valid(spec.buf) and spec.buf or error(("no buffer %d"):format(spec.buf), 0)
 	end
-	return vim.api.nvim_buf_is_valid(spec.buf) and spec.buf or error(("no buffer %d"):format(spec.buf), 0)
+	-- Opened once for a call's marks in a file: nothing done for the rest, none undoes it for all.
+	local buffers = hold().buffers
+	local buf = buffers[spec.path]
+	if buf and vim.api.nvim_buf_is_loaded(buf) then
+		return buf
+	end
+	local done
+	buf, done = remote.kit.open(spec.path)
+	buffers[spec.path] = buf
+	return buf, done
+end
+
+-- The widths between `buf`'s tab stops: its 'vartabstop' when it is set, else its 'tabstop'.
+local function stops_of(buf)
+	local stops = hold().stops
+	if not stops[buf] then
+		-- Read so, not by nvim_get_option_value, which goes to a buffer not current to read it.
+		local widths = vim.tbl_map(tonumber, vim.split(vim.fn.getbufvar(buf, "&vartabstop"), ",", { trimempty = true }))
+		stops[buf] = #widths > 0 and widths or { vim.fn.getbufvar(buf, "&tabstop") }
+	end
+	return stops[buf]
 end
 
 -- Columns of text in the narrowest window showing `buf`, else in the editor.
@@ -228,8 +268,12 @@ end
 -- width and 'wrap', 'linebreak' at 'breakat', 'breakindent' with 'breakindentopt' and
 -- 'showbreak', each as that window has it. Virtual lines are the buffer's, the same in every
 -- window: wrapped for the narrowest, they are whole in each, where for a wider one they would
--- be cut off in the rest.
+-- be cut off in the rest. `key` tells it from another.
 local function layout_of(buf)
+	local layouts = hold().layouts
+	if layouts[buf] then
+		return layouts[buf]
+	end
 	local narrowest, width = nil, math.huge
 	for _, win in ipairs(vim.fn.win_findbuf(buf)) do
 		local w = vim.api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
@@ -237,45 +281,61 @@ local function layout_of(buf)
 			narrowest, width = win, w
 		end
 	end
-	local function read()
-		local layout = { width = narrowest and width or vim.o.columns, breakat = vim.o.breakat, shift = 0, min = 20 }
-		-- The buffer's tab stops, which tabs and the code's indent are measured by.
-		layout.tabstop, layout.vartabstop = vim.bo[buf].tabstop, vim.bo[buf].vartabstop
-		-- And how characters are drawn and how wide: ambiguous ones, such as '·', and emoji; any
-		-- given widths by setcellwidths(); and as what ('display' "uhex", 'isprint').
-		layout.ambiwidth, layout.emoji = vim.o.ambiwidth, vim.o.emoji
-		layout.cellwidths = vim.inspect(vim.fn.getcellwidths())
-		layout.display, layout.isprint = vim.o.display, vim.o.isprint
-		local o = narrowest and vim.o or vim.go
-		layout.wrap, layout.linebreak, layout.showbreak = o.wrap, o.linebreak, o.showbreak
-		layout.breakindent = o.breakindent
-		for _, item in ipairs(vim.split(o.breakindentopt, ",", { trimempty = true })) do
-			local key, value = item:match("^(%a+):?(-?%d*)$")
-			if key == "shift" or key == "min" then
-				layout[key] = tonumber(value) or layout[key]
-			elseif key == "sbr" then
-				layout.sbr = true
-			end
+	-- Each option as that window has it, or with none as set globally, read without going to it.
+	local get, global = vim.api.nvim_get_option_value, {}
+	local scope = narrowest and { win = narrowest } or { scope = "global" }
+	local layout = { width = narrowest and width or vim.o.columns, breakat = get("breakat", global), shift = 0, min = 20 }
+	layout.wrap, layout.linebreak = get("wrap", scope), get("linebreak", scope)
+	layout.showbreak, layout.breakindent = get("showbreak", scope), get("breakindent", scope)
+	for _, item in ipairs(vim.split(get("breakindentopt", scope), ",", { trimempty = true })) do
+		local key, value = item:match("^(%a+):?(-?%d*)$")
+		if key == "shift" or key == "min" then
+			layout[key] = tonumber(value) or layout[key]
+		elseif key == "sbr" then
+			layout.sbr = true
 		end
-		return layout
 	end
-	return narrowest and vim.api.nvim_win_call(narrowest, read) or read()
+	-- And, in its key, the rest of how its text is drawn: its buffer's tab stops, which tabs and
+	-- the code's indent are measured by; how wide ambiguous characters, such as '·', and emoji
+	-- are, and any given widths by setcellwidths(); and as what ('display' "uhex", 'isprint').
+	local held = hold()
+	held.drawn = held.drawn or table.concat({
+		get("ambiwidth", global), tostring(get("emoji", global)), vim.inspect(vim.fn.getcellwidths()),
+		get("display", global), get("isprint", global),
+	}, "\n")
+	layout.key = table.concat({
+		layout.width, layout.breakat, tostring(layout.wrap), tostring(layout.linebreak), layout.showbreak,
+		tostring(layout.breakindent), layout.shift, layout.min, tostring(layout.sbr),
+		table.concat(stops_of(buf), ","), held.drawn,
+	}, "\n")
+	-- 'breakat' as a set, by character.
+	layout.breaks = {}
+	for char in layout.breakat:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+		layout.breaks[char] = true
+	end
+	layouts[buf] = layout
+	return layout
 end
 
 -- How each buffer with marks wrapped as their windows do was laid out when last looked at.
 local laid = {}
 
--- Whether how any such buffer is laid out (see `layout_of`) has changed since last looked at,
--- however it changed: its marks are then to be wrapped again.
-function state.relayout()
-	local now, changed = {}, false
-	for buf in pairs(state.windowed) do
-		if vim.api.nvim_buf_is_valid(buf) then
-			now[buf] = vim.inspect(layout_of(buf))
-			changed = changed or laid[buf] ~= now[buf]
+-- Whether how any of the buffers `bufs` with such marks is laid out (see `layout_of`) has
+-- changed since last looked at, however it changed: its marks are then to be wrapped again.
+function state.relayout(bufs)
+	for buf in pairs(laid) do
+		if not state.windowed[buf] then
+			laid[buf] = nil
 		end
 	end
-	laid = now
+	local changed = false
+	for buf in pairs(bufs) do
+		if state.windowed[buf] and vim.api.nvim_buf_is_valid(buf) then
+			local key = layout_of(buf).key
+			changed = changed or laid[buf] ~= key
+			laid[buf] = key
+		end
+	end
 	return changed
 end
 
@@ -284,49 +344,51 @@ local function measure(spec)
 	if spec.wrap == true then
 		return tostring(text_width(spec.buf))
 	elseif spec.wrap == "window" then
-		return vim.inspect(layout_of(spec.buf))
+		return layout_of(spec.buf).key
 	end
 end
 
--- Cells a tab at column `col` takes in the current buffer: to its next stop, by 'vartabstop'
--- when it is set (its widths in turn, then the last again and again), else 'tabstop'.
-local function tab(col)
-	local widths = vim.tbl_map(tonumber, vim.split(vim.bo.vartabstop, ",", { trimempty = true }))
-	if #widths == 0 then
-		return vim.bo.tabstop - col % vim.bo.tabstop
-	end
+-- Cells a tab at column `col` takes: to its next stop, the widths `stops` in turn, then the
+-- last again and again.
+local function tab(col, stops)
 	local stop = 0
-	for _, width in ipairs(widths) do
+	for _, width in ipairs(stops) do
 		stop = stop + width
 		if stop > col then
 			return stop - col
 		end
 	end
-	local last = widths[#widths]
+	local last = stops[#stops]
 	return last - (col - stop) % last
 end
 
 -- Cells `text` takes from column `col`, as Neovim draws it: a tab to its next stop (see `tab`).
 -- Not strdisplaywidth(), which near the current window's edge counts that window's own
 -- wrapping in ('breakindent', 'showbreak').
-local function cells(text, col)
+local function cells(text, col, stops)
 	if not text:find("\t", 1, true) then
 		return vim.api.nvim_strwidth(text)
 	end
 	local width = 0
 	for _, char in ipairs(vim.fn.split(text, "\\zs")) do
-		width = width + (char == "\t" and tab(col + width) or vim.api.nvim_strwidth(char))
+		width = width + (char == "\t" and tab(col + width, stops) or vim.api.nvim_strwidth(char))
 	end
 	return width
 end
 
 -- Measured in sequence: a tab's width depends on the column it starts at.
-local function width_of(chunks)
+local function width_of(chunks, stops)
 	local width = 0
 	for _, chunk in ipairs(chunks) do
-		width = width + cells(chunk[1], width)
+		width = width + cells(chunk[1], width, stops)
 	end
 	return width
+end
+
+-- The indent of `line` in `buf`, as indent() has it there: its leading spaces and tabs.
+local function indent_of(buf, line, stops)
+	local text = vim.api.nvim_buf_get_lines(buf, line - 1, line, false)[1] or ""
+	return cells(text:match("^[ \t]*"), 0, stops)
 end
 
 -- `text` (a string or chunks) as lines of chunks, split at its newlines, in highlights.
@@ -353,7 +415,7 @@ end
 -- line starting at column `start`, those after it at `cont`. A word is whole across chunks: a
 -- change of highlight is no place to break. Widths are measured where the text falls, for tabs.
 -- Each line as { chunks, continued }.
-local function wrap(chunks, limit, start, cont)
+local function wrap(chunks, limit, start, cont, stops)
 	local words = {}
 	for _, chunk in ipairs(chunks) do
 		local text, at = chunk[1], 1
@@ -376,7 +438,7 @@ local function wrap(chunks, limit, start, cont)
 	local function after(pieces, col, spaces)
 		for _, piece in ipairs(pieces) do
 			if spaces or not piece.space then
-				col = col + cells(piece[1], col)
+				col = col + cells(piece[1], col, stops)
 			end
 		end
 		return col
@@ -422,7 +484,7 @@ end
 -- would start in a row's last cell, one more for the '>' left there; and with `linebreak`, a
 -- break character before a word that would not fit is stretched to the row's end. Each line as
 -- { chunks, continued }, a tab drawn as its spaces.
-local function wrap_native(chunks, limit, start, cont, linebreak, breakat)
+local function wrap_native(chunks, limit, start, cont, linebreak, breakat, stops)
 	local chars = {}
 	for _, chunk in ipairs(chunks) do
 		for _, char in ipairs(characters(chunk[1])) do
@@ -448,7 +510,7 @@ local function wrap_native(chunks, limit, start, cont, linebreak, breakat)
 	end
 	local function width(char, vcol)
 		if char == "\t" then
-			return tab(vcol)
+			return tab(vcol, stops)
 		end
 		-- An ASCII character is one cell (as nvim_strwidth() has it), without asking.
 		return #char == 1 and 1 or vim.api.nvim_strwidth(char)
@@ -543,9 +605,9 @@ end
 local function virtual_lines(buf, spec, row)
 	local default = highlight(spec.hl) or "PiVirtualText"
 	local lines = lines_of(spec.text, default)
-	local indent = 0
+	local indent, stops = 0, stops_of(buf)
 	if spec.indent == true then
-		indent = vim.fn.indent(row + 1) -- As Neovim measures it, tab stops and all.
+		indent = indent_of(buf, row + 1, stops)
 	elseif type(spec.indent) == "number" then
 		indent = spec.indent
 	end
@@ -553,7 +615,7 @@ local function virtual_lines(buf, spec, row)
 	local before = nil
 	local layout = spec.wrap == "window" and layout_of(buf)
 	if spec.wrap and not (layout and not layout.wrap) then
-		local limit, breakat = spec.wrap, {}
+		local limit = spec.wrap
 		-- As the window wraps its code: 'breakindent' keeps a line's indent, shifted, so that at
 		-- least `min` columns are left; 'showbreak' goes before it with "sbr", else after it. In
 		-- Neovim's order: the indent and shift, less 'showbreak' with "sbr", at least 0 and
@@ -565,8 +627,8 @@ local function virtual_lines(buf, spec, row)
 			local text = table.concat(vim.tbl_map(function(chunk)
 				return chunk[1]
 			end, line))
-			local own = indent + cells(text:match("^[ \t]*"), indent)
-			local mark = cells(layout.showbreak, 0)
+			local own = indent + cells(text:match("^[ \t]*"), indent, stops)
+			local mark = cells(layout.showbreak, 0, stops)
 			local shown = layout.breakindent and math.max(0, own + layout.shift - (layout.sbr and mark or 0)) or 0
 			if shown > layout.width - layout.min then
 				shown = math.max(0, layout.width - layout.min)
@@ -575,9 +637,6 @@ local function virtual_lines(buf, spec, row)
 		end
 		if layout then
 			limit = layout.width
-			for _, char in ipairs(vim.fn.split(layout.breakat, "\\zs")) do
-				breakat[char] = true
-			end
 			before = layout.showbreak
 		elseif spec.wrap == true then
 			limit = text_width(buf)
@@ -586,8 +645,8 @@ local function virtual_lines(buf, spec, row)
 		for _, line in ipairs(lines) do
 			local cont = continuation(line)
 			local width = math.max(indent + 1, cont + 1, limit)
-			for _, row in ipairs(layout and wrap_native(line, width, indent, cont, layout.linebreak, breakat)
-				or wrap(line, width, indent, cont)) do
+			for _, row in ipairs(layout and wrap_native(line, width, indent, cont, layout.linebreak, layout.breaks, stops)
+				or wrap(line, width, indent, cont, stops)) do
 				row[3] = cont
 				table.insert(wrapped, row)
 			end
@@ -605,7 +664,7 @@ local function virtual_lines(buf, spec, row)
 		local prefix = { { string.rep(" ", continued and cont or indent), background } }
 		if continued and before then
 			-- 'showbreak' as Neovim draws it, in NonText, before the indent with "sbr", else after.
-			local pad = { string.rep(" ", cont - cells(layout.showbreak, 0)), background }
+			local pad = { string.rep(" ", cont - cells(layout.showbreak, 0, stops)), background }
 			local mark = { layout.showbreak, "NonText" }
 			prefix = layout.sbr and { mark, pad } or { pad, mark }
 		end
@@ -617,7 +676,7 @@ local function virtual_lines(buf, spec, row)
 		-- Virtual lines take no hl_eol. Padded to the editor's width, which is cut to the
 		-- window's, the background fills any window showing them, however it is resized.
 		if spec.fill then
-			table.insert(line, { string.rep(" ", math.max(0, vim.o.columns - width_of(line))), background })
+			table.insert(line, { string.rep(" ", math.max(0, vim.o.columns - width_of(line, stops))), background })
 		end
 		return line
 	end, lines)
@@ -644,20 +703,31 @@ local function columns_of(buf, needles, line)
 	return start - 1, finish
 end
 
--- The text of each buffer, as `text_of` last read it, while anything still holds it.
-local texts = setmetatable({}, { __mode = "v" })
+-- Lines `text_of` reads at once.
+local BLOCK = 1024
 
 -- The text of `buf`, read once to find marks' text in, until it changes: a reload looks for
--- every mark's, and a call may place many. `lines` are trimmed when first looked at;
--- `joined` (see below) is them all, untrimmed, one string, in which `find` searches in C,
--- and `starts` where each begins in it.
+-- every mark's, and a call may place many. `raw` lines are read by the BLOCK as first looked
+-- at, as most marks are found near where they were; `lines`, trimmed.
 local function text_of(buf)
-	local tick = vim.api.nvim_buf_get_changedtick(buf)
+	local texts, tick = hold().texts, vim.api.nvim_buf_get_changedtick(buf)
 	if texts[buf] and texts[buf].tick == tick then
 		return texts[buf]
 	end
-	local raw = vim.api.nvim_buf_get_lines(buf, 0, -1, true)
-	local text = { tick = tick, n = #raw, raw = raw }
+	local n = vim.api.nvim_buf_line_count(buf)
+	local raw = setmetatable({}, {
+		__index = function(raw, i)
+			if type(i) ~= "number" or i < 1 or i > n then
+				return nil
+			end
+			local first = i - (i - 1) % BLOCK
+			for k, line in ipairs(vim.api.nvim_buf_get_lines(buf, first - 1, math.min(first - 1 + BLOCK, n), true)) do
+				rawset(raw, first + k - 1, line)
+			end
+			return rawget(raw, i)
+		end,
+	})
+	local text = { tick = tick, n = n, raw = raw }
 	texts[buf] = text
 	text.lines = setmetatable({}, {
 		__index = function(cache, i)
@@ -666,21 +736,6 @@ local function text_of(buf)
 			return line
 		end,
 	})
-	return text
-end
-
--- `text` with `joined` and `starts`, made only once a search needs them: most marks are where
--- they were.
-local function joined(text)
-	if not text.joined then
-		text.joined, text.starts = table.concat(text.raw, "\n"), {}
-		local at = 1
-		for i, line in ipairs(text.raw) do
-			text.starts[i] = at
-			at = at + #line + 1
-		end
-		text.starts[text.n + 1] = at -- Where a line after the last would start.
-	end
 	return text
 end
 
@@ -703,36 +758,50 @@ local function bounded(lines, needles, first, last)
 	return (first < last or #needles == 1) and on(first, needles[1]) and on(last, needles[#needles]) and true or false
 end
 
--- The line, from `from` on, that byte `at` of `joined` is on.
-local function line_of(text, at, from)
-	local lo, hi = from, text.n
-	while lo < hi do
-		local mid = math.floor((lo + hi + 1) / 2)
-		if text.starts[mid] <= at then
-			lo = mid
-		else
-			hi = mid - 1
+-- Block `b` (from 0) of `text`, its lines joined, in which `find` searches in C, and where each
+-- begins in that (`starts`, by line, and where one after the last would): made once a search
+-- needs it, then kept, as a call may search the same lines for many marks.
+local function block_of(text, b)
+	text.blocks = text.blocks or {}
+	if not text.blocks[b] then
+		local first = b * BLOCK + 1
+		local last = math.min(first + BLOCK - 1, text.n)
+		local _ = text.raw[first] -- Read first: concat() looks at no more than what is there.
+		local block, at = { text = table.concat(text.raw, "\n", first, last), starts = {} }, 1
+		for i = first, last do
+			block.starts[i] = at
+			at = at + #text.raw[i] + 1
 		end
+		block.starts[last + 1] = at
+		text.blocks[b] = block
 	end
-	return lo
+	return text.blocks[b]
 end
 
 -- The lines from `first` to `last` holding `needle`, in order: those lines alone searched, in
 -- C. A needle has neither newlines nor space at its ends: it is in a trimmed line just when
--- in the line.
+-- in the line, and never across lines, so blocks apart.
 local function occurrences(text, needle, first, last)
-	joined(text)
-	local found, from = {}, text.starts[first]
-	local window, at = text.joined:sub(from, text.starts[last + 1] - 2), 1
-	while true do
-		local hit = window:find(needle, at, true)
-		if not hit then
-			return found
+	local found = {}
+	for b = math.floor((first - 1) / BLOCK), math.floor((last - 1) / BLOCK) do
+		local block = block_of(text, b)
+		local line, stop = math.max(first, b * BLOCK + 1), math.min(last, b * BLOCK + BLOCK)
+		while true do
+			local hit = block.text:find(needle, block.starts[line], true)
+			if not hit then
+				break
+			end
+			while hit >= block.starts[line + 1] do
+				line = line + 1
+			end
+			if line > stop then
+				break
+			end
+			table.insert(found, line)
+			line = line + 1
 		end
-		local line = line_of(text, from + hit - 1, first)
-		table.insert(found, line)
-		at = text.starts[line + 1] - from + 1
 	end
+	return found
 end
 
 -- The lines that are, trimmed, just `needle`, in order, from one index of the whole text.
@@ -927,10 +996,7 @@ local function render(buf, ns, spec, resolve, extmarks, reuse)
 		local position = spec.position or "eol"
 		local at, opts = (position == "below" or position == "after") and last or first, nil
 		if position == "above" or position == "below" then
-			-- Measured as that buffer shows text: its 'tabstop', not the current buffer's.
-			local lines = vim.api.nvim_buf_call(buf, function()
-				return virtual_lines(buf, spec, at)
-			end)
+			local lines = virtual_lines(buf, spec, at)
 			opts = { virt_lines = lines, virt_lines_above = position == "above" }
 			-- Not wrapped as its window does not wrap: it scrolls sideways with the code.
 			if spec.wrap == "window" and not layout_of(buf).wrap then
@@ -1099,6 +1165,7 @@ local function watch(buf)
 end
 
 -- Draw `spec` as mark `id`, over what it was. `moved`: only moved, so a `ttl` runs on as it was.
+-- `tried`: drawn apart already in this call, so it can be.
 -- The indent a mark's lines above or below its code are drawn at, with `indent = true`: that of
 -- the line they go by, as Neovim measures it. Nil for any other mark.
 local function indented(spec)
@@ -1106,14 +1173,12 @@ local function indented(spec)
 		return nil
 	end
 	local line = spec.position == "below" and (spec.endLine or spec.line) or spec.line
-	return vim.api.nvim_buf_call(spec.buf, function()
-		return vim.fn.indent(line)
-	end)
+	return indent_of(spec.buf, line, stops_of(spec.buf))
 end
 
-local function install(id, group, spec, resolve, moved)
+local function install(id, group, spec, resolve, moved, tried)
 	local old = state.marks[id]
-	if old and not moved then
+	if old and not moved and not tried then
 		-- Drawn apart first: one that cannot be drawn fails before the old is touched.
 		local trial = vim.deepcopy(spec)
 		local ns, extmarks = draw(group, trial, resolve)
@@ -1253,7 +1318,7 @@ function state.set(group, marks)
 		end
 		if not plan[i].same then
 			local given = vim.deepcopy(spec)
-			install(id, group, spec, true)
+			install(id, group, spec, true, false, true)
 			wrote(group)
 			state.marks[id].given = given
 		end
@@ -1308,11 +1373,17 @@ end
 
 --- Pad filled lines anew, but those hidden by a deletion: drawn over, they would show again.
 -- Wrap again the marks wrapped to the windows showing their buffer, which are now wider or
--- narrower; where they are now, as edits have moved them.
+-- narrower; where they are now, as edits have moved them. Not those of a buffer in no window,
+-- seen in none: once one shows it, they are, if it is not as wide as they were wrapped to.
 function state.rewrap()
 	state.prune()
+	local shown = {}
 	for id, mark in pairs(state.marks) do
-		if mark.measure and not mark.stale and vim.api.nvim_buf_is_valid(mark.spec.buf) and measure(mark.spec) ~= mark.measure then
+		local buf = mark.spec.buf
+		if shown[buf] == nil then
+			shown[buf] = vim.api.nvim_buf_is_valid(buf) and #vim.fn.win_findbuf(buf) > 0
+		end
+		if mark.measure and not mark.stale and shown[buf] and measure(mark.spec) ~= mark.measure then
 			local spec, invalid = current(mark)
 			if not invalid then
 				pcall(install, id, mark.group, spec, false, true)
@@ -1438,7 +1509,7 @@ end
 function state.reanchor(buf, late)
 	state.unanchored[buf] = nil
 	-- Reloaded, a buffer's changedtick can be the one its old text was cached at.
-	texts[buf] = nil
+	hold().texts[buf] = nil
 	local text = text_of(buf)
 	for id, mark in pairs(state.marks) do
 		if mark.spec.buf == buf then

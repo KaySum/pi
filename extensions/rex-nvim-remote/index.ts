@@ -1,20 +1,36 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { connect } from '../nvim-remote/remote.ts';
 import { serve } from '../nvim-remote/serve.ts';
 
 const run = promisify(execFile);
 // pgrep and lsof exit 1 when they find nothing; what they printed still counts.
 const output = (cmd: string, args: string[]) => run(cmd, args, { timeout: 5000 }).catch(error => error).then(r => String(r.stdout ?? ''));
 
+// Whether `socket` is the server of one of `pids`: a plugin's own socket, or another Neovim's, is not.
+async function serves(socket: string, pids: string[]) {
+  const signal = AbortSignal.timeout(1000);
+  try {
+    const rpc = await connect(socket, { signal });
+    try { return pids.includes(String(await rpc.request('nvim_call_function', ['getpid', []], signal))); }
+    finally { rpc.close(); }
+  } catch { return false; }
+}
+
 /**
  * The socket the Neovim at `pid` listens on. Since 0.10 that pid is the TUI and its `--embed`
- * child is the server, so both are looked at; the first socket with a path is it.
+ * child is the server, so both are looked at.
  */
 export async function socketOf(pid: number): Promise<string | undefined> {
-  const children = (await output('pgrep', ['-P', String(pid)])).split('\n').filter(Boolean);
-  const files = await output('lsof', ['-a', '-p', [pid, ...children].join(','), '-U', '-Fn']);
-  return files.split('\n').find(line => line.startsWith('n/'))?.slice(1);
+  const pids = [String(pid), ...(await output('pgrep', ['-P', String(pid)])).split('\n').filter(Boolean)];
+  const files = await output('lsof', ['-a', '-p', pids.join(','), '-U', '-Fn']);
+  const paths = new Set(files.split('\n').filter(line => line.startsWith('n/')).map(line => line.slice(1)));
+  // All at once, the first to answer wins: a socket that never answers costs nothing then.
+  return Promise.any([...paths].map(async path => {
+    if (await serves(path, pids)) return path;
+    throw new Error(`${path} is not its server`);
+  })).catch(() => undefined);
 }
 
 /** The pid of the Neovim this Pi's Rex pane belongs to, by `pi_nvim` (~/.config/rex/pi/nvim_remote.lua). */

@@ -653,6 +653,18 @@ test('a mark that cannot be drawn leaves nothing drawn, placed or updated', asyn
   assert.equal((await text.list())[0].text, 'fine');
 });
 
+test('a match is found far from its line in a long file, across the lines read at once', async () => {
+  const lines = Array.from({ length: 3000 }, (_, i) => `line ${i + 1}`);
+  lines.splice(1023, 2, 'alpha();', 'beta();');
+  const path = await file(`${lines.join('\n')}\n`);
+  await open(path);
+  await text.place({ path, match: 'alpha();\nbeta();', line: 2900, text: 'NOTE' });
+  assert.deepEqual((await text.list()).map(mark => [mark.line, mark.endLine]), [[1024, 1025]]);
+  await lua('vim.api.nvim_buf_set_lines(0, 0, 0, true, { "x", "y" })');
+  await text.place({ path, match: 'line 2999', line: 1, text: 'FAR' });
+  assert.deepEqual((await text.list()).map(mark => mark.line), [1026, 3001]);
+});
+
 test('a matched mark keeps to its lines once their text is edited, through redraws', async () => {
   const path = await file('head\ntarget\nseparator\ntarget\ntail\n');
   await open(path);
@@ -918,6 +930,28 @@ test('wrapped to the window, lines wrap again as its width changes; to a number 
     assert.ok((await rows())[0] > wide);
     assert.ok(await widest() <= 60);
   } finally { await lua('vim.o.columns = 80'); }
+});
+
+test('wrapped to the window, a buffer in none is left as it was, until a window shows it: one opened without autocommands too', async () => {
+  const path = await file('code();\n');
+  await lua('vim.o.columns = 120; vim.cmd.edit(...)', path);
+  try {
+    await text.place({ path, line: 1, text: Array.from({ length: 40 }, (_, i) => `word${i}`).join(' '), position: 'above', wrap: 'window' });
+    const rows = async () => ((await shown(path))[0][2].virt_lines as unknown[]).length;
+    const wide = await rows();
+    await lua('vim.cmd("vsplit | vertical resize 40 | wincmd l | enew")');
+    await delay(50);
+    const narrow = await rows();
+    assert.ok(narrow > wide, `${wide} rows at 120 columns, ${narrow} at 40`);
+    await lua('vim.cmd("wincmd h | enew")');
+    await delay(50);
+    assert.equal(await rows(), narrow);
+    await lua(`vim.api.nvim_open_win(vim.fn.bufnr(...), false, { relative = 'editor', width = 60, height = 3, row = 1, col = 1, noautocmd = true })
+vim.cmd.redraw()`, path);
+    await delay(50);
+    const between = await rows();
+    assert.ok(between < narrow && between > wide, `${between} rows at 60 columns`);
+  } finally { await lua('vim.cmd("silent! only! | enew!"); vim.o.columns = 80'); }
 });
 
 test('reloaded by checktime, as autoread does, marks find their text where it now is', async () => {

@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 
-export const MODES = ['off', 'writes', 'reads+writes'] as const;
+export const MODES = ['off', 'writes', 'reads', 'all'] as const;
 export type Mode = typeof MODES[number];
 /** When each file was last touched, by absolute path, in ms. */
 export type Times = Record<string, number>;
@@ -23,8 +23,8 @@ export const byRecency = (times: Times): Entry[] => Object.entries(times)
 /** The files `mode` tracks, newest first: a file read and written once, at its latest touch. */
 export function tracked(state: State, mode: Mode): Entry[] {
   if (mode === 'off') return [];
-  const times: Times = mode === 'reads+writes' ? { ...state.reads } : {};
-  for (const [path, time] of Object.entries(state.writes)) times[path] = Math.max(times[path] ?? 0, time);
+  const times: Times = mode === 'writes' ? {} : { ...state.reads };
+  if (mode !== 'reads') for (const [path, time] of Object.entries(state.writes)) times[path] = Math.max(times[path] ?? 0, time);
   return byRecency(times);
 }
 

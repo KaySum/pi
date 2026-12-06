@@ -32,7 +32,7 @@ vim.api.nvim_create_user_command('PiHarpoonClear', own.PiHarpoonClear, {
   nargs = '?', desc = "Clear Pi's files from your harpoon list: tracked, pinned or all", complete = words(${JSON.stringify(GROUPS).replace('[', '{').replace(']', '}')}),
 })
 vim.api.nvim_create_user_command('PiHarpoonMode', own.PiHarpoonMode, {
-  nargs = '?', desc = "Which files Pi tracks in your harpoon list: off, writes or reads+writes", complete = words(${JSON.stringify(MODES).replace('[', '{').replace(']', '}')}),
+  nargs = '?', desc = "Which files Pi tracks in your harpoon list: off, writes, reads or all (both)", complete = words(${JSON.stringify(MODES).replace('[', '{').replace(']', '}')}),
 })
 vim.api.nvim_create_user_command('PiHarpoonLimit', own.PiHarpoonLimit, {
   nargs = '?', desc = "How many files Pi tracks in your harpoon list",
@@ -203,7 +203,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         state.mode = arg;
         changed();
         save();
-        return [`Mode: ${arg}${arg === 'off' ? ': nothing tracked or shown' : arg === 'writes' ? ': files Pi writes' : ': files Pi reads or writes'}`, true];
+        return [`Mode: ${arg}${arg === 'off' ? ': nothing tracked or shown' : arg === 'writes' ? ': files Pi writes' : arg === 'reads' ? ': files Pi reads' : ': files Pi reads or writes'}`, true];
       case 'limit': {
         if (!arg) return [`Limit: ${limit()} tracked files`, true];
         const n = /^\d+$/.test(arg) ? Number(arg) : NaN;

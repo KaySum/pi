@@ -35,10 +35,11 @@ keep their place under the new name: found there by inode, so no other file is t
 | Mode | Tracks |
 | --- | --- |
 | `writes` (default) | Files Pi writes or edits. |
-| `reads+writes` | Those, and the files it reads with its `read` tool. |
+| `reads` | Files Pi reads with its `read` tool. |
+| `all` | Both. |
 | `off` | Nothing: nothing recorded, no tracked files shown. Pins stay. |
 
-In `writes`, reads are still recorded, so `reads+writes` shows them at once. A file read and written
+Both are recorded in every mode but `off`, so switching shows them at once. A file read and written
 counts once, at its latest touch.
 
 ## Config

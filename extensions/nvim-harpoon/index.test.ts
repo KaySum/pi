@@ -125,7 +125,7 @@ const shows = async (expected: string[]) => {
   catch { assert.deepEqual(await list(), expected); }
 };
 
-test('files Pi writes go below the user\'s, newest first; reads only with reads+writes', { skip }, async () => {
+test('files Pi writes go below the user\'s, newest first; reads with reads or all', { skip }, async () => {
   const [a, b, c, mine] = [await file(), await file(), await file(), await file()];
   await add(mine);
   const p = await pi();
@@ -133,7 +133,9 @@ test('files Pi writes go below the user\'s, newest first; reads only with reads+
   await p.result('edit', { path: value(b) });
   await p.result('read', { path: c });
   await shows([value(mine), value(b), value(a)]);
-  assert.match(await p.run('nvim-harpoon-mode', 'reads+writes'), /reads or writes/);
+  assert.match(await p.run('nvim-harpoon-mode', 'reads'), /files Pi reads$/);
+  await shows([value(mine), value(c)]);
+  assert.match(await p.run('nvim-harpoon-mode', 'all'), /reads or writes/);
   await shows([value(mine), value(c), value(b), value(a)]);
   // Written again: on top, once.
   await p.result('edit', { path: a });
@@ -270,7 +272,7 @@ test('Pi\'s files are the session\'s: saved in it, restored with it, gone with P
   const p = await pi();
   await p.result('write', { path: a });
   await p.harpoon({ action: 'pin', files: [value(b)] });
-  await p.run('nvim-harpoon-mode', 'reads+writes');
+  await p.run('nvim-harpoon-mode', 'all');
   await p.fire('agent_end');
   const branch = [...p.branch];
   await p.shutdown();
@@ -279,7 +281,7 @@ test('Pi\'s files are the session\'s: saved in it, restored with it, gone with P
   await shows([]);
   const again = await pi(branch);
   await shows([value(b), value(a)]);
-  assert.match(await again.run('nvim-harpoon'), /Mode: reads\+writes \(set in this session\)/);
+  assert.match(await again.run('nvim-harpoon'), /Mode: all \(set in this session\)/);
   await again.run('nvim-harpoon-clear', 'tracked');
   await shows([value(b)]);
   await again.run('nvim-harpoon-clear');

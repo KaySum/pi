@@ -184,20 +184,22 @@ if not S then
 		return removed, taken
 	end
 
-	-- What the user did to Pi's files with no Pi there, as `channel` gives them now: it is told,
-	-- and they stay out, but for those it gave since (at other times).
+	-- What the user did to Pi's files with no Pi there, as `channel` gives them now: if it gives one
+	-- at a time it was given then (its session, back), it is told, and the file stays out, all it
+	-- gave of it being from before.
 	function S.recall(channel)
 		local pi, said = S.pis[channel], { removed = {}, taken = {} }
 		for path, left in pairs(S.left) do
-			local latest
+			local latest, back
 			for _, kind in ipairs({ "pinned", "tracked" }) do
 				for _, entry in ipairs(pi[kind]) do
-					if left.times[entry.time] and identity(entry.path) == path then
+					if identity(entry.path) == path then
 						latest = math.max(latest or entry.time, entry.time)
+						back = back or left.times[entry.time]
 					end
 				end
 			end
-			if latest then
+			if back then
 				S.dropped[channel] = S.dropped[channel] or {}
 				S.dropped[channel][path] = latest
 				table.insert(said[left.kind], path)

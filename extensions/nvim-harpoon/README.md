@@ -13,6 +13,10 @@ Three groups, top to bottom:
 2. **Pinned**: files Pi pins with its tool, newest first.
 3. **Tracked**: files Pi touched on its own, newest first, up to the limit.
 
+With `"gapsBetweenGroups": true` in the [config](#config), an empty slot separates groups that
+have files, never at the top or bottom of the list; it is not saved, and the next file you add
+fills it.
+
 A file is in one group only: yours first, then pinned. Whatever you do to the list (`add`, the
 menu, removing), Pi's items go back to their groups below yours; moving one in the menu does not make
 it yours. Adding one of Pi's files (`<leader>H` in its buffer) does: it leaves Pi's groups and
@@ -44,14 +48,15 @@ counts once, at its latest touch.
 
 ## Config
 
-`~/.pi/agent/nvim-harpoon.json`, read as each session starts; both optional:
+`~/.pi/agent/nvim-harpoon.json`, read as each session starts; all optional:
 
 ```json
-{ "mode": "writes", "limit": 10 }
+{ "mode": "writes", "limit": 10, "gapsBetweenGroups": false }
 ```
 
-`limit` is how many tracked files to show, 0-100. Changes by the commands below are for the session
-and override these.
+`limit` is how many tracked files to show, 0-100; `gapsBetweenGroups`, whether an empty slot
+separates the groups. Changes by the commands below are for the session and override `mode`
+and `limit`.
 
 ## Commands
 

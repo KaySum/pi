@@ -46,7 +46,7 @@ remote.on_detach(function()
   end
 end)`;
 
-type Config = { mode: Mode; limit: number };
+type Config = { mode: Mode; limit: number; gapsBetweenGroups: boolean };
 type Slot = { value: string; path: string; group: 'user' | 'pinned' | 'tracked' | 'hole'; mine: boolean };
 type Layout = { slots: Slot[]; pis: number; menu: boolean };
 
@@ -63,14 +63,14 @@ const isLimit = (value: unknown): value is number => Number.isInteger(value) && 
 
 /** The defaults in nvim-harpoon.json, and what is wrong with it, if anything. */
 export function readConfig(): { config: Config; problem?: string } {
-  const config: Config = { mode: 'writes', limit: 10 };
+  const config: Config = { mode: 'writes', limit: 10, gapsBetweenGroups: false };
   let text;
   try { text = readFileSync(configPath(), 'utf8'); } catch { return { config }; }
   try {
-    const { mode = config.mode, limit = config.limit } = JSON.parse(text);
-    if (isMode(mode) && isLimit(limit)) return { config: { mode, limit } };
+    const { mode = config.mode, limit = config.limit, gapsBetweenGroups = config.gapsBetweenGroups } = JSON.parse(text);
+    if (isMode(mode) && isLimit(limit) && typeof gapsBetweenGroups === 'boolean') return { config: { mode, limit, gapsBetweenGroups } };
   } catch {}
-  return { config, problem: `${configPath()} must be JSON like { "mode": "writes", "limit": 10 }: mode one of ${MODES.join(', ')}, limit 0-${MAX_LIMIT}` };
+  return { config, problem: `${configPath()} must be JSON like { "mode": "writes", "limit": 10, "gapsBetweenGroups": false }: mode one of ${MODES.join(', ')}, limit 0-${MAX_LIMIT}, gapsBetweenGroups true or false` };
 }
 
 /** A state saved in a session, if it is one. */
@@ -153,7 +153,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       const remote = nvim();
       if (!remote) return;
       if (prune()) unsaved = true;
-      const given = { pinned: byRecency(state.pins), tracked: tracked(state, mode()).slice(0, SENT), limit: limit() };
+      const given = { pinned: byRecency(state.pins), tracked: tracked(state, mode()).slice(0, SENT), limit: limit(), gaps: config.gapsBetweenGroups };
       try {
         const found = await call(remote, 'set', [given]);
         harpoon = found ?? harpoon;
@@ -239,7 +239,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     };
     const lines = [
       `Mode: ${mode()}${state.mode ? ' (set in this session)' : ''} · limit: ${limit()}${state.limit !== undefined ? ' (set in this session)' : ''}`,
-      `Config: ${configPath()}${problem ? ` (${problem})` : ''}: mode ${config.mode}, limit ${config.limit}`,
+      `Config: ${configPath()}${problem ? ` (${problem})` : ''}: mode ${config.mode}, limit ${config.limit}, gapsBetweenGroups ${config.gapsBetweenGroups}`,
       `Neovim: ${remote ? 'attached' : 'not attached'} · harpoon: ${harpoon === undefined ? 'not loaded yet' : harpoon ? 'found' : 'not found'}${failure ? ` · last error: ${failure}` : ''}`,
     ];
     if (remote) {

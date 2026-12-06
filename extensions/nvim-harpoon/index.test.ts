@@ -253,6 +253,22 @@ test('the limit, by config and by command', { skip }, async () => {
   assert.match(await p.run('nvim-harpoon-limit', 'lots'), /Usage/);
 });
 
+test('with gaps, by config, a hole between groups that have files: filled by the user\'s next, never saved', { skip }, async () => {
+  await writeFile(join(dir, 'agent', 'nvim-harpoon.json'), JSON.stringify({ gapsBetweenGroups: true }));
+  after(() => rm(join(dir, 'agent', 'nvim-harpoon.json'), { force: true }));
+  const [a, b, mine, more] = [await file(), await file(), await file(), await file()];
+  const p = await pi();
+  await p.result('write', { path: a });
+  await shows([value(a)]);
+  await p.harpoon({ action: 'pin', files: [value(b)] });
+  await shows([value(b), '', value(a)]);
+  await add(mine);
+  await shows([value(mine), '', value(b), '', value(a)]);
+  await add(more);
+  await shows([value(mine), value(more), '', value(b), '', value(a)]);
+  assert.doesNotMatch(await saved(), /null/);
+});
+
 test('two Pis: their pins together above their tracked files, each with its own; one gone, its own go', { skip }, async () => {
   const [a, b, c, d] = [await file(), await file(), await file(), await file()];
   const one = await pi(), two = await pi();

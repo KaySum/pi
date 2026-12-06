@@ -175,10 +175,19 @@ if not S then
 			end
 		end
 		local items, managed = {}, {}
+		local gaps = false
+		for _, pi in pairs(S.pis) do
+			gaps = gaps or pi.gaps
+		end
 		for i = 1, n do
 			items[i] = slots[i]
 		end
 		for _, group in ipairs({ { "pinned", pinned }, { "tracked", tracked } }) do
+			-- A hole between groups (if any Pi wants them), never before the first or after the last. Harpoon's add fills the
+			-- first hole: with none of their own, the user's next item lands at the end of their group.
+			if gaps and n > 0 and #group[2] > 0 then
+				n = n + 1
+			end
 			for _, entry in ipairs(group[2]) do
 				n = n + 1
 				items[n] = existing[entry.value] or { value = entry.value, context = { row = 1, col = 0 } }
@@ -305,6 +314,7 @@ function auto.set(state)
 		pinned = state.pinned,
 		tracked = state.tracked,
 		limit = state.limit,
+		gaps = state.gaps,
 	}
 	-- Nothing to show needs no harpoon: it is not loaded for it.
 	if not S.harpoon and #state.pinned == 0 and #state.tracked == 0 then

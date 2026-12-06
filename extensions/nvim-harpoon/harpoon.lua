@@ -15,13 +15,15 @@ local S = package.loaded[KEY]
 if not S then
 	-- pis: by channel, { notify, pinned, tracked, limits, separators }, each entry { path, time }; a limit
 	-- false for none.
-	-- managed: by value, what was last placed: { path, group, owners, time, line? }.
+	-- managed: by value, what was last placed: { path, group, owners, time, times, line? }, `times`
+	-- the set of times its owners gave it.
 	-- users: the user's values when last laid out; nil until first, so that those there are no news.
 	-- dropped: by channel, then path, the newest time that Pi had given it when the user removed or
 	-- took it: its entries no newer stay out. Each Pi's own, as each has its own clock.
 	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
-	-- left: by path, { time, kind } of Pi's files the user removed or took with no Pi there to tell,
-	-- kept past this state for a Pi that comes with them again.
+	-- left: by path, { times, kind } of Pi's files the user removed or took with no Pi there to tell,
+	-- kept past this state for a Pi that comes with them again: by the very times they were given,
+	-- as clocks differ between Pis.
 	S = { pis = {}, managed = {}, dropped = {}, jumped = {}, left = package.loaded[KEY .. ".left"] or {} }
 	package.loaded[KEY], package.loaded[KEY .. ".left"] = S, S.left
 
@@ -118,12 +120,13 @@ if not S then
 				if not (dropped and entry.time <= dropped) and take(pi, entry, id, value) then
 					local found = by[id]
 					if not found then
-						found = { value = value, path = id, time = entry.time, line = entry.line, owners = {} }
+						found = { value = value, path = id, time = entry.time, line = entry.line, owners = {}, times = {} }
 						by[id] = found
 					elseif entry.time > found.time then
 						found.time, found.line = entry.time, entry.line
 					end
 					found.owners[#found.owners + 1] = channel
+					found.times[entry.time] = true
 				end
 			end
 		end
@@ -145,22 +148,25 @@ if not S then
 				present[item.value] = true
 			end
 		end
-		local removed, taken = {}, {}
-		for value, entry in pairs(S.managed) do
-			if not present[value] then
-				removed[#removed + 1] = entry.path
-			end
-		end
+		local removed, taken, is_taken = {}, {}, {}
 		local slots, n = user_slots(list)
 		for i = 1, n do
 			local item = slots[i]
 			if item and S.users and not S.users[item.value] then
-				taken[#taken + 1] = absolute(S.root, item.value)
+				local path = absolute(S.root, item.value)
+				taken[#taken + 1], is_taken[path] = path, true
+			end
+		end
+		-- A file taken is not removed, though its old row went: Pi's, replaced by the user's own.
+		for value, entry in pairs(S.managed) do
+			if not present[value] and not is_taken[entry.path] then
+				removed[#removed + 1] = entry.path
 			end
 		end
 		for value in pairs(S.users or {}) do
-			if not present[value] then
-				removed[#removed + 1] = absolute(S.root, value)
+			local path = absolute(S.root, value)
+			if not present[value] and not is_taken[path] then
+				removed[#removed + 1] = path
 			end
 		end
 		if #removed == 0 and #taken == 0 then
@@ -179,14 +185,14 @@ if not S then
 	end
 
 	-- What the user did to Pi's files with no Pi there, as `channel` gives them now: it is told,
-	-- and they stay out, but for those it gave since.
+	-- and they stay out, but for those it gave since (at other times).
 	function S.recall(channel)
 		local pi, said = S.pis[channel], { removed = {}, taken = {} }
 		for path, left in pairs(S.left) do
 			local latest
 			for _, kind in ipairs({ "pinned", "tracked" }) do
 				for _, entry in ipairs(pi[kind]) do
-					if entry.time <= left.time and identity(entry.path) == path then
+					if left.times[entry.time] and identity(entry.path) == path then
 						latest = math.max(latest or entry.time, entry.time)
 					end
 				end
@@ -214,13 +220,14 @@ if not S then
 			if S.list then
 				local times = {}
 				for _, entry in pairs(S.managed) do
-					times[entry.path] = entry.time
+					times[entry.path] = entry.times
 				end
 				local removed, taken = noticed(S.list)
 				for kind, paths in pairs({ removed = removed, taken = taken }) do
 					for _, path in ipairs(paths) do
 						if times[path] then
-							S.left[path] = { time = times[path], kind = kind }
+							local given = S.left[path] and S.left[path].times or {}
+							S.left[path] = { times = vim.tbl_extend("force", given, times[path]), kind = kind }
 						end
 					end
 				end
@@ -292,7 +299,8 @@ if not S then
 				n = n + 1
 				items[n] = existing[entry.value] or { value = entry.value, context = { row = 1, col = 0 } }
 				managed[entry.value] = {
-					path = entry.path, group = group[1], owners = entry.owners, time = entry.time, line = entry.line,
+					path = entry.path, group = group[1], owners = entry.owners, time = entry.time, times = entry.times,
+					line = entry.line,
 				}
 			end
 		end

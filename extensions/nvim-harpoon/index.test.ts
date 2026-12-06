@@ -774,3 +774,68 @@ test('a pin removed in the menu as the last Pi goes stays out, and Pi is told, c
   assert.match(await back.harpoon({ action: 'list' }), new RegExp(`Pinned now: ${value(y)}$`, 'm'));
   await shows([value(mine), value(y)]);
 });
+
+test('a pin taken in the menu as the last Pi goes is no longer Pi\'s, and Pi is told, coming back from its session', { skip }, async () => {
+  const [mine, x] = [await file(), await file()];
+  await add(mine);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [x] });
+  await p.fire('agent_end');
+  await shows([value(mine), value(x)]);
+  // Pi's row replaced by the user's own, the same file spelled another way.
+  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
+    vim.api.nvim_buf_set_lines(0, 1, 2, false, { './' .. ... })`, value(x));
+  await p.shutdown();
+  p.nvim.close();
+  running.delete(p);
+  await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
+  await lua(`require('harpoon').ui:toggle_quick_menu()`);
+  const back = await pi(p.branch);
+  assert.match(await eventually(() => back.told()), new RegExp(`added ${value(x)} to their own part`));
+  assert.match(await back.harpoon({ action: 'list' }), /Pinned now: none$/m);
+  await shows([value(mine), `./${value(x)}`]);
+});
+
+test('a pin replaced in the menu by the user\'s own spelling of it is said to be taken, not removed', { skip }, async () => {
+  const [mine, x] = [await file(), await file()];
+  await add(mine);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [x] });
+  await shows([value(mine), value(x)]);
+  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
+    vim.api.nvim_buf_set_lines(0, 1, 2, false, { './' .. ... })
+    h.ui:toggle_quick_menu()`, value(x));
+  const told = await eventually(() => p.told());
+  assert.match(told, new RegExp(`added ${value(x)} to their own part`));
+  assert.doesNotMatch(told, /removed/);
+  await shows([value(mine), `./${value(x)}`]);
+});
+
+test('a pin removed in the menu as the last Pi goes stays out for its session only, whatever the clocks', { skip }, async () => {
+  const [mine, x] = [await file(), await file()];
+  const session = (time: number): Entry[] => [{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [x]: time } } }];
+  await add(mine);
+  // A session whose clock ran an hour ahead.
+  const p = await pi(session(Date.now() + 3_600_000));
+  await shows([value(mine), value(x)]);
+  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
+    vim.api.nvim_buf_set_lines(0, 1, 2, false, {})`);
+  await p.shutdown();
+  p.nvim.close();
+  running.delete(p);
+  await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
+  await lua(`require('harpoon').ui:toggle_quick_menu()`);
+  await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
+  // Another session, its pin since by an ordinary clock: shown, and told nothing.
+  const other = await pi(session(Date.now()));
+  await shows([value(mine), value(x)]);
+  assert.equal(await other.told(), undefined);
+  await other.shutdown();
+  other.nvim.close();
+  running.delete(other);
+  await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
+  // The removing session back: told, and out.
+  const back = await pi(p.branch);
+  assert.match(await eventually(() => back.told()), new RegExp(`removed ${value(x)}`));
+  await shows([value(mine)]);
+});

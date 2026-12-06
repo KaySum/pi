@@ -1,0 +1,302 @@
+import assert from 'node:assert/strict';
+import { after, afterEach, test } from 'node:test';
+import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { launch } from '../nvim-service/service.mjs';
+import { connect } from '../nvim-remote/remote.ts';
+import registerRemote from '../nvim-remote/index.ts';
+import type { Remote } from '../nvim-remote/api.ts';
+import registerHarpoon from './harpoon.ts';
+
+const LAZY = join(homedir(), '.local/share/nvim/lazy');
+const plugins = ['harpoon', 'plenary.nvim'].map(name => join(LAZY, name));
+const skip = plugins.some(dir => !existsSync(dir)) && 'harpoon and plenary.nvim are not installed with lazy.nvim';
+
+const dir = await realpath(await mkdtemp(join(tmpdir(), 'nvim-harpoon-')));
+after(() => rm(dir, { recursive: true, force: true }));
+// Harpoon's saved lists and the config stay out of the user's own.
+process.env.XDG_DATA_HOME = join(dir, 'data');
+process.env.PI_CODING_AGENT_DIR = join(dir, 'agent');
+await mkdir(process.env.PI_CODING_AGENT_DIR);
+await mkdir(join(dir, 'data', 'nvim', 'harpoon'), { recursive: true });
+const work = join(dir, 'work');
+await mkdir(work);
+
+const service = launch({ cwd: work, init: 'NONE', graceMs: 100, killMs: 300 });
+const { socket } = await service.ready;
+after(() => service.stop());
+const editor = await connect(socket); // The user.
+after(() => editor.close());
+const lua = (code: string, ...args: unknown[]): Promise<any> => editor.request('nvim_exec_lua', [code, args]);
+assert.equal(await lua(`return vim.fn.stdpath('data')`), join(dir, 'data', 'nvim'));
+if (!skip) {
+  await lua(`for _, dir in ipairs({ ... }) do vim.opt.rtp:prepend(dir) end
+    require('harpoon'):setup({ settings = { save_on_toggle = true } })`, ...plugins);
+}
+
+type Tool = { execute(id: string, params: object, signal: undefined, onUpdate: undefined, ctx: object): Promise<{ content: { text: string }[] }> };
+type Command = { handler(args: string, ctx: object): Promise<void> };
+type Entry = { type: string; customType?: string; data?: unknown };
+
+/** Pi with nvim-remote and nvim-harpoon loaded, its session (`branch`) started. */
+async function pi(branch: Entry[] = []) {
+  process.env.NVIM = socket;
+  delete process.env.PI_NVIM_REMOTE;
+  const bus = new EventEmitter(), hooks = new EventEmitter();
+  const tools: Record<string, Tool> = {}, commands: Record<string, Command> = {};
+  const notes: [string, string | undefined][] = [];
+  let active: string[] = [];
+  const api = {
+    events: { on: (channel: string, handler: (data: unknown) => void) => bus.on(channel, handler), emit: (channel: string, data: unknown) => bus.emit(channel, data) },
+    on: (event: string, handler: () => void) => hooks.on(event, handler),
+    registerTool: (tool: Tool & { name: string }) => { tools[tool.name] = tool; },
+    getActiveTools: () => active,
+    setActiveTools: (names: string[]) => { active = names; },
+    registerCommand: (name: string, command: Command) => { commands[name] = command; },
+    appendEntry: (customType: string, data: unknown) => { branch.push({ type: 'custom', customType, data: structuredClone(data) }); },
+  } as unknown as ExtensionAPI;
+  const ctx = {
+    cwd: work, hasUI: true, sessionManager: { getBranch: () => branch },
+    ui: { setStatus() {}, notify: (text: string, type?: string) => notes.push([text, type]) },
+  };
+  const fire = (event: string, data: object = {}) => Promise.all(hooks.listeners(event).map(handler => handler(data, ctx)));
+  const ready = new Promise<Remote>(resolve => bus.once('nvim-remote:ready', resolve));
+  registerRemote(api);
+  registerHarpoon(api, {} as never);
+  await fire('session_start');
+  const nvim = await ready;
+  const result = (toolName: string, input: object) => fire('tool_result', { toolName, input, isError: false });
+  const harpoon = async (params: object) => (await tools.nvim_harpoon.execute('1', params, undefined, undefined, ctx)).content[0].text;
+  const run = async (name: string, args = '') => { await commands[name].handler(args, ctx); return notes.at(-1)![0]; };
+  // What the agent is told as a run starts.
+  const told = async () => ((await fire('before_agent_start')).find(Boolean) as { message?: { content: string } })?.message?.content;
+  const p = { nvim, branch, harpoon, run, result, told, fire, shutdown: () => fire('session_shutdown') };
+  running.add(p);
+  return p;
+}
+
+const running = new Set<{ shutdown(): Promise<unknown>; nvim: Remote }>();
+afterEach(async () => {
+  for (const p of running) { await p.shutdown(); p.nvim.close(); }
+  running.clear();
+  // Detached: the list is the user's alone again; then emptied for the next test.
+  await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
+  await lua(`local h = require('harpoon'); h:list():clear(); vim.cmd('silent! %bwipeout!')`);
+});
+
+let files = 0;
+async function file(name = `file-${++files}.ts`) {
+  const path = join(work, name);
+  await mkdir(join(path, '..'), { recursive: true });
+  await writeFile(path, 'x\n');
+  return path;
+}
+const value = (path: string) => path.slice(work.length + 1);
+
+/** The list, as harpoon has it: values, '' for holes. */
+const list = (): Promise<string[]> => lua(`vim.wait(50)
+  local l = require('harpoon'):list()
+  local out = {}
+  for i = 1, l._length do out[i] = l.items[i] and l.items[i].value or '' end
+  return out`);
+/** The user adds a file, as <leader>H does in their buffer. */
+const add = (path: string) => lua(`vim.cmd.edit(vim.fn.fnameescape(...)); require('harpoon'):list():add()`, path);
+const remove = (path: string) => lua(`require('harpoon'):list():remove({ value = ... })`, value(path));
+const saved = async (): Promise<string> => {
+  await lua(`require('harpoon'):sync()`);
+  const data = join(dir, 'data', 'nvim', 'harpoon');
+  return (await Promise.all((await readdir(data)).map(name => readFile(join(data, name), 'utf8')))).join('\n');
+};
+
+async function eventually<T>(check: () => Promise<T> | T, ms = 3000): Promise<NonNullable<T>> {
+  for (const end = Date.now() + ms; ; await delay(20)) {
+    const value = await check();
+    if (value) return value as NonNullable<T>;
+    if (Date.now() > end) assert.fail(`not within ${ms} ms`);
+  }
+}
+const shows = async (expected: string[]) => {
+  try { await eventually(async () => JSON.stringify(await list()) === JSON.stringify(expected)); }
+  catch { assert.deepEqual(await list(), expected); }
+};
+
+test('files Pi writes go below the user\'s, newest first; reads only with reads+writes', { skip }, async () => {
+  const [a, b, c, mine] = [await file(), await file(), await file(), await file()];
+  await add(mine);
+  const p = await pi();
+  await p.result('write', { path: a });
+  await p.result('edit', { path: value(b) });
+  await p.result('read', { path: c });
+  await shows([value(mine), value(b), value(a)]);
+  assert.match(await p.run('nvim-harpoon-mode', 'reads+writes'), /reads or writes/);
+  await shows([value(mine), value(c), value(b), value(a)]);
+  // Written again: on top, once.
+  await p.result('edit', { path: a });
+  await shows([value(mine), value(a), value(c), value(b)]);
+  await p.run('nvim-harpoon-mode', 'off');
+  await shows([value(mine)]);
+});
+
+test('the user\'s new items go above Pi\'s, and Pi\'s are never saved', { skip }, async () => {
+  const [a, b, mine] = [await file(), await file(), await file()];
+  const p = await pi();
+  await p.result('write', { path: a });
+  await shows([value(a)]);
+  await add(mine);
+  await shows([value(mine), value(a)]);
+  await p.result('write', { path: b });
+  await shows([value(mine), value(b), value(a)]);
+  const data = await saved();
+  assert.match(data, new RegExp(value(mine)));
+  assert.doesNotMatch(data, new RegExp(`${value(a)}|${value(b)}`));
+});
+
+test('adding one of Pi\'s files makes it the user\'s: removed, it does not come back until touched', { skip }, async () => {
+  const [a, b, mine] = [await file(), await file(), await file()];
+  await add(mine);
+  const p = await pi();
+  await p.result('write', { path: a });
+  await p.result('write', { path: b });
+  await shows([value(mine), value(b), value(a)]);
+  await add(a);
+  await shows([value(mine), value(a), value(b)]);
+  assert.match(await saved(), new RegExp(value(a)));
+  await remove(a);
+  await shows([value(mine), value(b)]);
+  await p.result('write', { path: a });
+  await shows([value(mine), value(a), value(b)]);
+});
+
+test('a tracked file the user removes comes back when Pi touches it again', { skip }, async () => {
+  const a = await file();
+  const p = await pi();
+  await p.result('write', { path: a });
+  await shows([value(a)]);
+  await remove(a);
+  await shows([]);
+  await p.fire('turn_end', { toolResults: [], entries: [] });
+  await shows([]);
+  await p.result('edit', { path: a });
+  await shows([value(a)]);
+});
+
+test('pins go between the user\'s files and tracked ones; the agent is told the user removed one', { skip }, async () => {
+  const [a, b, c, mine] = [await file(), await file(), await file(), await file()];
+  await add(mine);
+  const p = await pi();
+  await p.result('write', { path: a });
+  await p.result('write', { path: b });
+  assert.equal(await p.harpoon({ action: 'pin', files: [value(c), value(b)] }), `Pinned ${value(c)}, ${value(b)}\nPinned now: ${value(c)}, ${value(b)}`);
+  await shows([value(mine), value(c), value(b), value(a)]);
+  assert.match(await p.harpoon({ action: 'pin', files: [value(mine)] }), /Already in the user's own list/);
+  await remove(c);
+  await shows([value(mine), value(b), value(a)]);
+  await eventually(async () => (await p.run('nvim-harpoon')).includes('Pins (1)'));
+  assert.equal(await p.told(), `Pi's pins in the user's harpoon list changed: the user removed ${value(c)} from their harpoon list. Pinned now: ${value(b)}.`);
+  assert.equal(await p.told(), undefined);
+  // Unpinned, b is still tracked.
+  assert.match(await p.harpoon({ action: 'unpin', files: [value(b)] }), /Unpinned/);
+  await shows([value(mine), value(b), value(a)]);
+});
+
+test('menu edits: the user\'s order is kept, Pi\'s items stay in their groups, lines removed are told', { skip }, async () => {
+  const [a, b, m1, m2] = [await file(), await file(), await file(), await file()];
+  await add(m1);
+  await add(m2);
+  const p = await pi();
+  await p.result('write', { path: a });
+  await p.harpoon({ action: 'pin', files: [value(b)] });
+  await shows([value(m1), value(m2), value(b), value(a)]);
+  // The user moves Pi's tracked file to the top, swaps theirs, and deletes the pin.
+  await lua(`local h = require('harpoon')
+    h.ui:toggle_quick_menu(h:list())
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { ... })
+    h.ui:toggle_quick_menu()`, value(a), value(m2), value(m1));
+  await shows([value(m2), value(m1), value(a)]);
+  assert.match(await eventually(() => p.told()), new RegExp(`removed ${value(b)}`));
+});
+
+test('files moved by a command keep their place under their new name; those deleted go', { skip }, async () => {
+  const [a, b, c] = [await file('src/a.ts'), await file('src/b.ts'), await file('c.ts')];
+  const p = await pi();
+  await p.result('write', { path: a });
+  await p.result('write', { path: b });
+  await p.result('write', { path: c });
+  await shows(['c.ts', 'src/b.ts', 'src/a.ts']);
+  await rename(join(work, 'src'), join(work, 'lib'));
+  await p.result('bash', { command: 'mv src lib' });
+  await shows(['c.ts', 'lib/b.ts', 'lib/a.ts']);
+  await rename(c, join(work, 'd.ts'));
+  await p.result('bash', { command: 'git mv "c.ts" d.ts && echo done' });
+  await shows(['d.ts', 'lib/b.ts', 'lib/a.ts']);
+  await rm(join(work, 'lib', 'b.ts'));
+  await p.result('bash', { command: 'rm lib/b.ts' });
+  await shows(['d.ts', 'lib/a.ts']);
+});
+
+test('the limit, by config and by command', { skip }, async () => {
+  await writeFile(join(dir, 'agent', 'nvim-harpoon.json'), JSON.stringify({ limit: 2 }));
+  after(() => rm(join(dir, 'agent', 'nvim-harpoon.json'), { force: true }));
+  const [a, b, c] = [await file(), await file(), await file()];
+  const p = await pi();
+  for (const path of [a, b, c]) await p.result('write', { path });
+  await shows([value(c), value(b)]);
+  assert.equal(await p.run('nvim-harpoon-limit', '1'), 'Limit: 1 tracked files');
+  await shows([value(c)]);
+  assert.match(await p.run('nvim-harpoon-limit', 'lots'), /Usage/);
+});
+
+test('two Pis: their pins together above their tracked files, each with its own; one gone, its own go', { skip }, async () => {
+  const [a, b, c, d] = [await file(), await file(), await file(), await file()];
+  const one = await pi(), two = await pi();
+  await one.result('write', { path: a });
+  await two.result('write', { path: b });
+  await one.harpoon({ action: 'pin', files: [value(c)] });
+  await two.harpoon({ action: 'pin', files: [value(d)] });
+  await shows([value(d), value(c), value(b), value(a)]);
+  await two.shutdown();
+  two.nvim.close();
+  running.delete(two);
+  await shows([value(c), value(a)]);
+});
+
+test('Pi\'s files are the session\'s: saved in it, restored with it, gone with Pi', { skip }, async () => {
+  const [a, b] = [await file(), await file()];
+  const p = await pi();
+  await p.result('write', { path: a });
+  await p.harpoon({ action: 'pin', files: [value(b)] });
+  await p.run('nvim-harpoon-mode', 'reads+writes');
+  await p.fire('agent_end');
+  const branch = [...p.branch];
+  await p.shutdown();
+  p.nvim.close();
+  running.delete(p);
+  await shows([]);
+  const again = await pi(branch);
+  await shows([value(b), value(a)]);
+  assert.match(await again.run('nvim-harpoon'), /Mode: reads\+writes \(set in this session\)/);
+  await again.run('nvim-harpoon-clear', 'tracked');
+  await shows([value(b)]);
+  await again.run('nvim-harpoon-clear');
+  await shows([]);
+  assert.match(await again.told() ?? '', /cleared Pi's pins/);
+});
+
+test('the commands in Neovim reach Pi', { skip }, async () => {
+  const [a, b] = [await file(), await file()];
+  const p = await pi();
+  await p.result('write', { path: a });
+  await p.result('write', { path: b });
+  await shows([value(b), value(a)]);
+  await eventually(async () => (await lua(`return vim.fn.exists(':PiHarpoonLimit')`)) === 2);
+  await lua(`vim.cmd('PiHarpoonLimit 1')`);
+  await shows([value(b)]);
+  await lua(`vim.cmd('PiHarpoonClear tracked')`);
+  await shows([]);
+  assert.match(await p.run('nvim-harpoon-limit'), /Limit: 1/);
+});

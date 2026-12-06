@@ -1,0 +1,85 @@
+# nvim-harpoon
+
+Puts the files Pi works on in your [harpoon](https://github.com/ThePrimeagen/harpoon/tree/harpoon2)
+list, in the Neovim Pi runs inside, below your own items. Built on
+[nvim-remote](../nvim-remote/README.md) and [nvim-remote-kit](../nvim-remote-kit/README.md); needs
+harpoon2 in that Neovim (loaded for it if lazy) and no install. It changes nothing in your config.
+
+## The list
+
+Three groups, top to bottom:
+
+1. **Yours**: what you add, in your order, holes and all. Pi never moves or removes them.
+2. **Pinned**: files Pi pins with its tool, newest first.
+3. **Tracked**: files Pi touched on its own, newest first, up to the limit.
+
+A file is in one group only: yours first, then pinned. Whatever you do to the list (`add`, the
+menu, removing), Pi's items go back to their groups below yours; moving one in the menu does not make
+it yours. Adding one of Pi's files (`<leader>H` in its buffer) does: it leaves Pi's groups and
+goes to the bottom of yours, as any file you add.
+
+Removing one of Pi's files takes it out of the list until Pi touches it again (reads or writes it, or
+pins it anew). Pi is told, once before it next thinks, when you remove or take a file it pinned, but
+not one it tracked.
+
+Pi's items are never saved to harpoon's data file, and go when Pi detaches. They belong to the
+session: saved in it and restored with it, so switching sessions switches them. With several Pis
+attached to one Neovim, each has its own files, in the same groups: every Pi's pins together, then
+every Pi's tracked files.
+
+Files deleted go from the list. Files moved by Pi's bash (`mv`, `git mv`, a folder above them too)
+keep their place under the new name: found there by inode, so no other file is taken for them.
+
+## Modes
+
+| Mode | Tracks |
+| --- | --- |
+| `writes` (default) | Files Pi writes or edits. |
+| `reads+writes` | Those, and the files it reads with its `read` tool. |
+| `off` | Nothing: nothing recorded, no tracked files shown. Pins stay. |
+
+In `writes`, reads are still recorded, so `reads+writes` shows them at once. A file read and written
+counts once, at its latest touch.
+
+## Config
+
+`~/.pi/agent/nvim-harpoon.json`, read as each session starts; both optional:
+
+```json
+{ "mode": "writes", "limit": 10 }
+```
+
+`limit` is how many tracked files to show, 0-100. Changes by the commands below are for the session
+and override these.
+
+## Commands
+
+| In Pi | In Neovim | Does |
+| --- | --- | --- |
+| `/nvim-harpoon` | `:PiHarpoon` | Debug: mode, limit, config, the list by group and whose, every file with its time. |
+| `/nvim-harpoon-mode [mode]` | `:PiHarpoonMode [mode]` | Sets the mode, or says it. |
+| `/nvim-harpoon-limit [n]` | `:PiHarpoonLimit [n]` | Sets the limit, or says it. |
+| `/nvim-harpoon-clear [tracked\|pinned\|all]` | `:PiHarpoonClear [...]` | Clears Pi's files (all, by default); Pi is told of pins cleared. |
+
+The Neovim commands are added as Pi attaches and go with it; with several Pis, they reach the last
+one to attach.
+
+## The tool
+
+`nvim_harpoon({ action, files? })`, offered to the model only while Pi is attached to Neovim.
+
+| Action | Does |
+| --- | --- |
+| `pin` | Pins `files`, the first on top. One already yours is left to you, and said. |
+| `unpin` | Unpins `files`; tracked ones stay tracked. |
+| `list` | Says what is pinned. |
+
+## Development
+
+```sh
+node --test --test-timeout=30000 *.test.ts
+../nvim-service/node_modules/.bin/tsc -p tsconfig.json
+```
+
+The tests run their own headless Neovim, with harpoon and plenary from lazy.nvim's directory
+(skipped if not there) and their own data directory, never yours.

@@ -216,6 +216,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // What is said of a change the editor did not take (`unsent`, why), and what it does `then`.
   const unsentSaid = (unsent: string | undefined, then: string) =>
     unsent ? ` for Pi, but the editor's list could not be updated (${unsent}): ${then}` : '';
+  // The same said short, of `what`, for where little fits: the editor's message line.
+  const unsentShort = (unsent: string | undefined, what: string) =>
+    unsent ? `${what}: the editor's list could not be updated (${unsent})` : undefined;
 
   // The list as laid out now, once what this Pi gives is there.
   async function layout(remote: Remote): Promise<Layout | undefined> {
@@ -234,29 +237,33 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       forget(state, [...removed, ...taken]);
       changed();
     });
-    // Fitted to where messages go: a longer one would stop the editor at "Press ENTER".
-    const say = (said: string) => withKit(remote, 'kit.say(...)', [said]).catch(() => {});
+    // Fitted to where messages go: a longer one would stop the editor at "Press ENTER". The short
+    // form, if any, when the whole does not fit; a warning if it did not go well.
+    const say = (texts: (string | undefined)[], ok = true) =>
+      withKit(remote, 'local texts, ok = ...; kit.say(texts, not ok and vim.log.levels.WARN or nil)', [texts.filter(Boolean), ok]).catch(() => {});
     remote.on('nvim-harpoon:command', async (name: string, arg: string) => {
       try {
         if (name === 'show') {
           await remote.lua(`vim.notify(..., vim.log.levels.INFO, { title = 'Pi harpoon' })`, [await report(remote)]);
           return;
         }
-        const [said] = await act(name, arg.trim());
-        await say(said);
-      } catch (error) { await say(errorText(error)); }
+        const [said, ok, short] = await act(name, arg.trim());
+        await say([said, short], ok);
+      } catch (error) { await say([errorText(error)], false); }
     });
     void push();
   });
   pi.events.on('nvim-remote:stopped', () => ui?.setStatus(STATUS, undefined));
 
+  // What a command says, whether it went well, and, if the editor did not take it, that said short.
+  type Said = [string, boolean, string?];
   // A setting as it is now, and whether this session changed it.
   const shown = (name: keyof Settings) =>
     `${name} ${show(name, current()[name])}${name in state.settings ? ' (this session)' : ''}`;
   // Change a setting from a value as written, or `reset` it: in the config file (the default
   // then), applied at once over any change of this session's; or for this session only (the
   // config's then). Without a value, say it; with nothing, say them all.
-  async function set(arg: string, where: 'config' | 'session', usage: string): Promise<[string, boolean]> {
+  async function set(arg: string, where: 'config' | 'session', usage: string): Promise<Said> {
     const [name = '', value, ...rest] = arg.split(/\s+/).filter(Boolean);
     if (!name) return [`Settings: ${NAMES.map(shown).join(', ')}`, true];
     if (!isName(name) || rest.length) return [`Usage: ${usage}`, false];
@@ -278,12 +285,13 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     else Object.assign(state.settings, { [name]: parsed });
     const unsent = await commit();
     save();
-    return [`${shown(name)}${where === 'config' ? `, in ${configPath()}` : ''}${unsentSaid(unsent, 'it changes once it can')}`, !unsent];
+    return [`${shown(name)}${where === 'config' ? `, in ${configPath()}` : ''}${unsentSaid(unsent, 'it changes once it can')}`, !unsent,
+      unsentShort(unsent, `${name} ${show(name, current()[name])}`)];
   }
 
   // A change asked for by the user, by name, as /nvim-harpoon-<name> takes it: what it did, and
   // whether it went well, the editor's list updated too.
-  async function act(name: string, arg: string): Promise<[string, boolean]> {
+  async function act(name: string, arg: string): Promise<Said> {
     switch (name) {
       case 'config':
         return set(arg, 'config', `config [${NAMES.join(' | ')}] [value | reset]`);
@@ -306,7 +314,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         }
         const unsent = await commit();
         save();
-        return [`Cleared ${which === 'all' ? "Pi's files" : `Pi's ${which} files`} from the harpoon list${unsentSaid(unsent, 'they go from it once it can')}`, !unsent];
+        const cleared = `Cleared ${which === 'all' ? "Pi's files" : `Pi's ${which} files`}`;
+        return [`${cleared} from the harpoon list${unsentSaid(unsent, 'they go from it once it can')}`, !unsent, unsentShort(unsent, cleared)];
       }
     }
     return [`No ${name}`, false];

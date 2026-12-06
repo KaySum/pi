@@ -838,3 +838,32 @@ test('a clear, mode, limit or config change the editor does not take is sent onc
     await rm(config, { force: true });
   }
 });
+
+test('a Neovim command the editor does not take says why, as a warning, in what fits', { skip }, async () => {
+  const p = await pi();
+  // Its own first send settled, so as not to take a refusal meant for the command's.
+  await p.fire('before_agent_start');
+  let fails = 0;
+  const lua_ = p.nvim.lua;
+  p.nvim.lua = async (code, args = [], options) => {
+    if (fails > 0 && args[0] === 'set') {
+      fails--;
+      throw new Error('refused');
+    }
+    return lua_(code, args, options);
+  };
+  // What the editor says, and at what level; a message line too short for the whole.
+  await lua(`_G.said, _G.notify = {}, vim.notify
+    vim.notify = function(text, level) table.insert(_G.said, { text, level }) end
+    _G.columns, vim.o.columns = vim.o.columns, 80`);
+  const said = () => eventually(async () => (await lua(`return table.remove(_G.said, 1)`)) as [string, number] | undefined);
+  try {
+    fails = 2;
+    await lua(`vim.cmd('PiHarpoonMode writes')`);
+    assert.deepEqual(await said(), ["mode writes: the editor's list could not be updated (refused)", 3]);
+    await lua(`vim.cmd('PiHarpoonMode all')`);
+    assert.deepEqual(await said(), ['mode all (this session)', 2]);
+  } finally {
+    await lua(`vim.notify, vim.o.columns, _G.said, _G.notify, _G.columns = _G.notify, _G.columns, nil, nil, nil`);
+  }
+});

@@ -797,3 +797,44 @@ test('with no Pi attached, Neovim keeps nothing for Pi: a removal in a menu clos
   await shows([value(mine), value(x), value(y)]);
   assert.equal(await back.told(), undefined);
 });
+
+test('a clear, mode, limit or config change the editor does not take is sent once more, and said if that fails too', { skip }, async () => {
+  const [a, b] = [await file(), await file()];
+  const p = await pi();
+  // The editor refusing the next `fails` updates.
+  const refuse = (fails: number) => {
+    const lua = p.nvim.lua;
+    p.nvim.lua = async (code, args = [], options) => {
+      if (fails > 0 && args[0] === 'set') {
+        fails--;
+        throw new Error('refused');
+      }
+      return lua(code, args, options);
+    };
+  };
+  const config = join(dir, 'agent', 'nvim-harpoon.json');
+  try {
+    await p.result('read', { path: a });
+    await p.result('write', { path: b });
+    await shows([value(b), value(a)]);
+    refuse(1);
+    assert.equal(await p.run('nvim-harpoon-mode', 'writes'), 'mode writes (this session)');
+    await shows([value(b)]);
+    refuse(2);
+    assert.equal(await p.run('nvim-harpoon-mode', 'all'),
+      "mode all (this session) for Pi, but the editor's list could not be updated (refused): it changes once it can");
+    await shows([value(b)]);
+    refuse(2);
+    assert.match(await p.run('nvim-harpoon-limit', 'tracked 1'), /^trackedLimit 1 \(this session\) for Pi, but .*\(refused\)/);
+    refuse(2);
+    assert.match(await p.run('nvim-harpoon-config', 'pinnedLimit 3'), /^pinnedLimit 3, in .* for Pi, but .*\(refused\)/);
+    refuse(2);
+    assert.equal(await p.run('nvim-harpoon-clear', 'tracked'),
+      "Cleared Pi's tracked files from the harpoon list for Pi, but the editor's list could not be updated (refused): they go from it once it can");
+    // The next update shows them all.
+    await p.fire('before_agent_start');
+    await shows([]);
+  } finally {
+    await rm(config, { force: true });
+  }
+});

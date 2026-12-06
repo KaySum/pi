@@ -207,12 +207,15 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     return sending;
   }
 
-  // Send a change the tool says it made, once more if the editor did not take it: why it still
-  // did not, if so, for the tool to say, rather than a change that is not there.
+  // Send a change the tool or a command says it made, once more if the editor did not take it: why
+  // it still did not, if so, for them to say, rather than a change that is not there.
   async function commit() {
     unsaved = true;
     return await push() && await push();
   }
+  // What is said of a change the editor did not take (`unsent`, why), and what it does `then`.
+  const unsentSaid = (unsent: string | undefined, then: string) =>
+    unsent ? ` for Pi, but the editor's list could not be updated (${unsent}): ${then}` : '';
 
   // The list as laid out now, once what this Pi gives is there.
   async function layout(remote: Remote): Promise<Layout | undefined> {
@@ -239,7 +242,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
           await remote.lua(`vim.notify(..., vim.log.levels.INFO, { title = 'Pi harpoon' })`, [await report(remote)]);
           return;
         }
-        const [said] = act(name, arg.trim());
+        const [said] = await act(name, arg.trim());
         await say(said);
       } catch (error) { await say(errorText(error)); }
     });
@@ -253,7 +256,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // Change a setting from a value as written, or `reset` it: in the config file (the default
   // then), applied at once over any change of this session's; or for this session only (the
   // config's then). Without a value, say it; with nothing, say them all.
-  function set(arg: string, where: 'config' | 'session', usage: string): [string, boolean] {
+  async function set(arg: string, where: 'config' | 'session', usage: string): Promise<[string, boolean]> {
     const [name = '', value, ...rest] = arg.split(/\s+/).filter(Boolean);
     if (!name) return [`Settings: ${NAMES.map(shown).join(', ')}`, true];
     if (!isName(name) || rest.length) return [`Usage: ${usage}`, false];
@@ -273,14 +276,14 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       delete state.settings[name];
     } else if (parsed === undefined) delete state.settings[name];
     else Object.assign(state.settings, { [name]: parsed });
-    changed();
+    const unsent = await commit();
     save();
-    return [`${shown(name)}${where === 'config' ? `, in ${configPath()}` : ''}`, true];
+    return [`${shown(name)}${where === 'config' ? `, in ${configPath()}` : ''}${unsentSaid(unsent, 'it changes once it can')}`, !unsent];
   }
 
   // A change asked for by the user, by name, as /nvim-harpoon-<name> takes it: what it did, and
-  // whether it went well.
-  function act(name: string, arg: string): [string, boolean] {
+  // whether it went well, the editor's list updated too.
+  async function act(name: string, arg: string): Promise<[string, boolean]> {
     switch (name) {
       case 'config':
         return set(arg, 'config', `config [${NAMES.join(' | ')}] [value | reset]`);
@@ -301,9 +304,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
           Object.assign(state, { pins: {}, lines: {} });
           if (pins.length) facts.push(`the user cleared Pi's pins (${files(pins)}) from their harpoon list`);
         }
-        changed();
+        const unsent = await commit();
         save();
-        return [`Cleared ${which === 'all' ? "Pi's files" : `Pi's ${which} files`} from the harpoon list`, true];
+        return [`Cleared ${which === 'all' ? "Pi's files" : `Pi's ${which} files`} from the harpoon list${unsentSaid(unsent, 'they go from it once it can')}`, !unsent];
       }
     }
     return [`No ${name}`, false];
@@ -405,14 +408,14 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         // The first asked, newest: on top.
         for (const path of done.toReversed()) pin(state, path, at.get(path));
         const unsent = done.length ? await commit() : undefined;
-        if (done.length) lines.push(`Pinned ${pinsSaid(done)}${unsent ? ` for Pi, but the editor's list could not be updated (${unsent}): it shows them once it can` : ''}`);
+        if (done.length) lines.push(`Pinned ${pinsSaid(done)}${unsentSaid(unsent, 'it shows them once it can')}`);
         if (theirs.length) lines.push(`Already in the user's own list, so not pinned: ${files(theirs)}`);
         if (missing.length) lines.push(`No such file: ${files(missing)}`);
       } else if (params.action === 'unpin') {
         const was = asked.filter(path => path in state.pins);
         for (const path of was) { delete state.pins[path]; delete state.lines[path]; }
         const unsent = was.length ? await commit() : undefined;
-        if (was.length) lines.push(`Unpinned ${files(was)}${unsent ? ` for Pi, but the editor's list could not be updated (${unsent}): they go from it once it can` : ''}`);
+        if (was.length) lines.push(`Unpinned ${files(was)}${unsentSaid(unsent, 'they go from it once it can')}`);
         const not = asked.filter(path => !was.includes(path));
         if (not.length) lines.push(`Not pinned: ${files(not)}`);
       }
@@ -427,7 +430,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       description,
       getArgumentCompletions: prefix => completions.filter(word => word.startsWith(prefix.trim())).map(word => ({ value: word, label: word })),
       handler: async (args, ctx) => {
-        const [said, ok] = act(name, args.trim());
+        const [said, ok] = await act(name, args.trim());
         ctx.ui.notify(said, ok ? 'info' : 'warning');
       },
     });

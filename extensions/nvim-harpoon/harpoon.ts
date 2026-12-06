@@ -50,7 +50,7 @@ remote.on_detach(function()
   end
 end)`;
 
-type Config = { mode: Mode; trackedLimit: Limit; pinnedLimit: Limit; gapsBetweenGroups: boolean };
+type Config = { mode: Mode; trackedLimit: Limit; pinnedLimit: Limit; gapsBetweenGroups: boolean; skipEmptySlotsInNumbering: boolean };
 type Slot = { value: string; path: string; group: 'user' | 'pinned' | 'tracked' | 'hole'; mine: boolean };
 type Layout = { slots: Slot[]; pis: number; menu: boolean };
 
@@ -69,17 +69,18 @@ const said = (limit: Limit) => limit === false ? 'off' : String(limit);
 
 /** The defaults in nvim-harpoon.json, and what is wrong with it, if anything. */
 export function readConfig(): { config: Config; problem?: string } {
-  const config: Config = { mode: 'all', trackedLimit: 10, pinnedLimit: false, gapsBetweenGroups: false };
+  const config: Config = { mode: 'all', trackedLimit: 10, pinnedLimit: false, gapsBetweenGroups: false, skipEmptySlotsInNumbering: false };
   let text;
   try { text = readFileSync(configPath(), 'utf8'); } catch { return { config }; }
   try {
     const read = { ...config, ...JSON.parse(text) };
-    if (isMode(read.mode) && isLimit(read.trackedLimit) && isLimit(read.pinnedLimit) && typeof read.gapsBetweenGroups === 'boolean') {
-      const { mode, trackedLimit, pinnedLimit, gapsBetweenGroups } = read;
-      return { config: { mode, trackedLimit, pinnedLimit, gapsBetweenGroups } };
+    const { mode, trackedLimit, pinnedLimit, gapsBetweenGroups, skipEmptySlotsInNumbering } = read;
+    if (isMode(mode) && isLimit(trackedLimit) && isLimit(pinnedLimit)
+      && typeof gapsBetweenGroups === 'boolean' && typeof skipEmptySlotsInNumbering === 'boolean') {
+      return { config: { mode, trackedLimit, pinnedLimit, gapsBetweenGroups, skipEmptySlotsInNumbering } };
     }
   } catch {}
-  return { config, problem: `${configPath()} must be JSON like ${JSON.stringify(config)}: mode one of ${MODES.join(', ')}; limits 0-${MAX_LIMIT}, or false for none; gapsBetweenGroups true or false` };
+  return { config, problem: `${configPath()} must be JSON like ${JSON.stringify(config)}: mode one of ${MODES.join(', ')}; limits 0-${MAX_LIMIT}, or false for none; gapsBetweenGroups and skipEmptySlotsInNumbering true or false` };
 }
 
 /** A state saved in a session, if it is one. */
@@ -165,7 +166,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       if (prune()) unsaved = true;
       const given = {
         pinned: byRecency(state.pins).slice(0, SENT), tracked: tracked(state, mode()).slice(0, SENT),
-        limits: limits(), gaps: config.gapsBetweenGroups,
+        limits: limits(), gaps: config.gapsBetweenGroups, skip: config.skipEmptySlotsInNumbering,
       };
       try {
         const found = await call(remote, 'set', [given]);
@@ -256,7 +257,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     };
     const lines = [
       `Mode: ${mode()}${state.mode ? ' (set in this session)' : ''} · limits: tracked ${said(limits().tracked)}${state.trackedLimit !== undefined ? ' (set in this session)' : ''}, pinned ${said(limits().pinned)}${state.pinnedLimit !== undefined ? ' (set in this session)' : ''}`,
-      `Config: ${configPath()}${problem ? ` (${problem})` : ''}: mode ${config.mode}, trackedLimit ${said(config.trackedLimit)}, pinnedLimit ${said(config.pinnedLimit)}, gapsBetweenGroups ${config.gapsBetweenGroups}`,
+      `Config: ${configPath()}${problem ? ` (${problem})` : ''}: mode ${config.mode}, trackedLimit ${said(config.trackedLimit)}, pinnedLimit ${said(config.pinnedLimit)}, gapsBetweenGroups ${config.gapsBetweenGroups}, skipEmptySlotsInNumbering ${config.skipEmptySlotsInNumbering}`,
       `Neovim: ${remote ? 'attached' : 'not attached'} · harpoon: ${harpoon === undefined ? 'not loaded yet' : harpoon ? 'found' : 'not found'}${failure ? ` · last error: ${failure}` : ''}`,
     ];
     if (remote) {

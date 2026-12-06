@@ -51,13 +51,22 @@ counts once, at its latest touch.
 `~/.pi/agent/nvim-harpoon.json`, read as each session starts; all optional:
 
 ```json
-{ "mode": "all", "trackedLimit": 10, "pinnedLimit": false, "gapsBetweenGroups": false }
+{
+  "mode": "all",
+  "trackedLimit": 10,
+  "pinnedLimit": false,
+  "gapsBetweenGroups": false,
+  "skipEmptySlotsInNumbering": false
+}
 ```
 
 `trackedLimit` and `pinnedLimit` are how many tracked and pinned files to show, 0-100, or `false`
 for all of them. Files over a limit are kept, not shown: a lower one hides the oldest, a higher
-one brings them back. `gapsBetweenGroups` is whether an empty slot separates the groups. Changes
-by the commands below are for the session and override `mode` and the limits.
+one brings them back. `gapsBetweenGroups` is whether an empty slot separates the groups.
+`skipEmptySlotsInNumbering` makes harpoon's numbers count files only, while Pi is attached:
+`select(3)` (`<leader>3`) is the third file, any empty slot (a gap or one of yours) not counted,
+and `next` and `prev` step from file to file; the menu still opens the line under the cursor.
+Changes by the commands below are for the session and override `mode` and the limits.
 
 ## Commands
 

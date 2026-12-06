@@ -86,6 +86,14 @@ afterEach(async () => {
   running.clear();
   // Detached: the list is the user's alone again; then emptied for the next test.
   await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
+  // And harpoon as it was: none of its functions still wrapped.
+  assert.deepEqual(await lua(`local List, UI = require('harpoon.list'), require('harpoon.ui')
+    local wrapped = {}
+    for name, fn in pairs({ add = List.add, prepend = List.prepend, encode = List.encode, select = List.select,
+      next = List.next, prev = List.prev, select_menu_item = UI.select_menu_item }) do
+      if not debug.getinfo(fn, 'S').source:find('/harpoon/lua/harpoon/') then table.insert(wrapped, name) end
+    end
+    return wrapped`), []);
   await lua(`local h = require('harpoon'); h:list():clear(); vim.cmd('silent! %bwipeout!')`);
 });
 
@@ -288,6 +296,55 @@ test('with gaps, by config, a hole between groups that have files: filled by the
   await add(more);
   await shows([value(mine), value(more), '', value(b), '', value(a)]);
   assert.doesNotMatch(await saved(), /null/);
+});
+
+test('with skipEmptySlotsInNumbering, numbers, next and prev count files only; the menu opens the line under the cursor', { skip }, async () => {
+  const [a, b, mine] = [await file(), await file(), await file()];
+  await add(mine);
+  const opened = (code: string): Promise<string> => lua(`${code}; return vim.fn.expand('%:.')`);
+  const select = (n: number) => opened(`require('harpoon'):list():select(${n})`);
+  const step = (way: string, wrap = false) => opened(`require('harpoon'):list():${way}({ ui_nav_wrap = ${wrap} })`);
+
+  // Off by default: a number is a slot.
+  await writeFile(join(dir, 'agent', 'nvim-harpoon.json'), JSON.stringify({ gapsBetweenGroups: true }));
+  after(() => rm(join(dir, 'agent', 'nvim-harpoon.json'), { force: true }));
+  let p = await pi();
+  await p.result('write', { path: a });
+  await p.harpoon({ action: 'pin', files: [value(b)] });
+  await shows([value(mine), '', value(b), '', value(a)]);
+  await lua(`vim.cmd.enew()`);
+  assert.equal(await select(2), '');
+  assert.equal(await select(3), value(b));
+  await p.shutdown();
+  p.nvim.close();
+  running.delete(p);
+  await shows([value(mine)]);
+
+  await writeFile(join(dir, 'agent', 'nvim-harpoon.json'), JSON.stringify({ gapsBetweenGroups: true, skipEmptySlotsInNumbering: true }));
+  p = await pi();
+  await p.result('write', { path: a });
+  await p.harpoon({ action: 'pin', files: [value(b)] });
+  await shows([value(mine), '', value(b), '', value(a)]);
+  assert.equal(await select(1), value(mine));
+  assert.equal(await select(2), value(b));
+  assert.equal(await select(3), value(a));
+  await lua(`vim.cmd.enew()`);
+  assert.equal(await select(4), '');
+  // From the first file, over the gaps; at the end, staying or wrapping.
+  assert.equal(await select(1), value(mine));
+  assert.equal(await step('next'), value(b));
+  assert.equal(await step('next'), value(a));
+  assert.equal(await step('next'), value(a));
+  assert.equal(await step('next', true), value(mine));
+  assert.equal(await step('prev', true), value(a));
+  assert.equal(await step('prev'), value(b));
+  assert.equal(await step('prev'), value(mine));
+  assert.equal(await step('prev'), value(mine));
+  // The menu: line 3 is b's.
+  assert.equal(await opened(`local h = require('harpoon')
+    h.ui:toggle_quick_menu(h:list())
+    vim.api.nvim_win_set_cursor(0, { 3, 0 })
+    h.ui:select_menu_item()`), value(b));
 });
 
 test('two Pis: their pins together above their tracked files, each with its own; one gone, its own go', { skip }, async () => {

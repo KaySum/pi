@@ -125,13 +125,15 @@ const shows = async (expected: string[]) => {
   catch { assert.deepEqual(await list(), expected); }
 };
 
-test('files Pi writes go below the user\'s, newest first; reads with reads or all', { skip }, async () => {
+test('files Pi reads and writes go below the user\'s, newest first; by mode, only those it writes or reads', { skip }, async () => {
   const [a, b, c, mine] = [await file(), await file(), await file(), await file()];
   await add(mine);
   const p = await pi();
   await p.result('write', { path: a });
   await p.result('edit', { path: value(b) });
   await p.result('read', { path: c });
+  await shows([value(mine), value(c), value(b), value(a)]);
+  assert.match(await p.run('nvim-harpoon-mode', 'writes'), /files Pi writes$/);
   await shows([value(mine), value(b), value(a)]);
   assert.match(await p.run('nvim-harpoon-mode', 'reads'), /files Pi reads$/);
   await shows([value(mine), value(c)]);

@@ -38,9 +38,9 @@ keep their place under the new name: found there by inode, so no other file is t
 
 | Mode | Tracks |
 | --- | --- |
-| `writes` (default) | Files Pi writes or edits. |
+| `writes` | Files Pi writes or edits. |
 | `reads` | Files Pi reads with its `read` tool. |
-| `all` | Both. |
+| `all` (default) | Both. |
 | `off` | Nothing: nothing recorded, no tracked files shown. Pins stay. |
 
 Both are recorded in every mode but `off`, so switching shows them at once. A file read and written
@@ -51,7 +51,7 @@ counts once, at its latest touch.
 `~/.pi/agent/nvim-harpoon.json`, read as each session starts; all optional:
 
 ```json
-{ "mode": "writes", "limit": 10, "gapsBetweenGroups": false }
+{ "mode": "all", "limit": 10, "gapsBetweenGroups": false }
 ```
 
 `limit` is how many tracked files to show, 0-100; `gapsBetweenGroups`, whether an empty slot

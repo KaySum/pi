@@ -63,14 +63,14 @@ const isLimit = (value: unknown): value is number => Number.isInteger(value) && 
 
 /** The defaults in nvim-harpoon.json, and what is wrong with it, if anything. */
 export function readConfig(): { config: Config; problem?: string } {
-  const config: Config = { mode: 'writes', limit: 10, gapsBetweenGroups: false };
+  const config: Config = { mode: 'all', limit: 10, gapsBetweenGroups: false };
   let text;
   try { text = readFileSync(configPath(), 'utf8'); } catch { return { config }; }
   try {
     const { mode = config.mode, limit = config.limit, gapsBetweenGroups = config.gapsBetweenGroups } = JSON.parse(text);
     if (isMode(mode) && isLimit(limit) && typeof gapsBetweenGroups === 'boolean') return { config: { mode, limit, gapsBetweenGroups } };
   } catch {}
-  return { config, problem: `${configPath()} must be JSON like { "mode": "writes", "limit": 10, "gapsBetweenGroups": false }: mode one of ${MODES.join(', ')}, limit 0-${MAX_LIMIT}, gapsBetweenGroups true or false` };
+  return { config, problem: `${configPath()} must be JSON like { "mode": "all", "limit": 10, "gapsBetweenGroups": false }: mode one of ${MODES.join(', ')}, limit 0-${MAX_LIMIT}, gapsBetweenGroups true or false` };
 }
 
 /** A state saved in a session, if it is one. */

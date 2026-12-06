@@ -267,22 +267,19 @@ test('menu edits: the user\'s order is kept, Pi\'s items stay in their groups, l
   assert.match(await eventually(() => p.told()), new RegExp(`removed ${value(b)}`));
 });
 
-test('files moved by a command keep their place under their new name; those deleted go', { skip }, async () => {
+test('files deleted or moved go from the list, moved ones not followed', { skip }, async () => {
   const [a, b, c] = [await file('src/a.ts'), await file('src/b.ts'), await file('c.ts')];
   const p = await pi();
   await p.result('write', { path: a });
   await p.result('write', { path: b });
   await p.result('write', { path: c });
   await shows(['c.ts', 'src/b.ts', 'src/a.ts']);
-  await rename(join(work, 'src'), join(work, 'lib'));
-  await p.result('bash', { command: 'mv src lib' });
-  await shows(['c.ts', 'lib/b.ts', 'lib/a.ts']);
   await rename(c, join(work, 'd.ts'));
-  await p.result('bash', { command: 'git mv "c.ts" d.ts && echo done' });
-  await shows(['d.ts', 'lib/b.ts', 'lib/a.ts']);
-  await rm(join(work, 'lib', 'b.ts'));
-  await p.result('bash', { command: 'rm lib/b.ts' });
-  await shows(['d.ts', 'lib/a.ts']);
+  await p.result('bash', { command: 'mv c.ts d.ts' });
+  await shows(['src/b.ts', 'src/a.ts']);
+  await rm(b);
+  await p.result('bash', { command: 'rm src/b.ts' });
+  await shows(['src/a.ts']);
 });
 
 test('the limits, tracked and pinned, by config and by command, or none', { skip }, async () => {

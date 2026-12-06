@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import {
-  MODES, byRecency, empty, fileId, forget, moves, paths, pinned, rename, touch, tracked, type Limit, type Mode, type Settings, type State,
+  MODES, byRecency, empty, forget, isFile, paths, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
 } from './files.ts';
 
 const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
@@ -138,8 +138,6 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export default function register(pi: ExtensionAPI, parameters: Parameters<ExtensionAPI['registerTool']>[0]['parameters']) {
   let { config, problem } = readConfig();
   let state = empty();
-  // Each file's identity as last seen, so that one moved can be found where it went.
-  const ids = new Map<string, { dev: number; ino: number }>();
   // Whether the state changed since it was saved in the session; what the agent is yet to be told.
   let unsaved = false;
   let facts: string[] = [];
@@ -178,23 +176,11 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     void push();
   }
 
-  // Files gone from disk out of every set, those that `command` moved under their new names.
-  function prune(command?: string) {
-    const missing = [...paths(state)].filter(path => {
-      const id = fileId(path);
-      if (id) ids.set(path, id);
-      return !id;
-    });
-    if (!missing.length) return false;
-    if (command !== undefined) {
-      for (const [from, to] of moves(missing, command, cwd(), ids)) {
-        rename(state, from, to);
-        ids.set(to, ids.get(from)!);
-      }
-    }
+  // Files gone from disk (deleted, or moved: a moved file is not followed) out of every set.
+  function prune() {
+    const missing = [...paths(state)].filter(path => !isFile(path));
     forget(state, missing);
-    for (const path of missing) ids.delete(path);
-    return true;
+    return missing.length > 0;
   }
 
   // What this Pi gives the editor, sent in order: each send reads the state as it is then.
@@ -349,11 +335,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     const touched = !event.isError && typeof path === 'string' && mode() !== 'off'
       && (['edit', 'write', 'read'] as string[]).includes(event.toolName)
       ? resolve(ctx.cwd, path.replace(/^~(?=\/|$)/, homedir())) : undefined;
-    const command = event.toolName === 'bash' ? (event.input as { command?: unknown })?.command : undefined;
-    let dirty = prune(typeof command === 'string' ? command : undefined);
-    if (touched && fileId(touched)) {
+    let dirty = prune();
+    if (touched && isFile(touched)) {
       touch(event.toolName === 'read' ? state.reads : state.writes, touched);
-      ids.set(touched, fileId(touched)!);
       dirty = true;
     }
     if (dirty) changed();
@@ -402,7 +386,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       if (params.action !== 'list' && !asked.length) throw new Error(`${params.action} needs files`);
       const lines: string[] = [];
       if (params.action === 'pin') {
-        const missing = asked.filter(path => !fileId(path)), found = asked.filter(path => fileId(path));
+        const missing = asked.filter(path => !isFile(path)), found = asked.filter(path => isFile(path));
         // The first asked, newest: on top.
         for (const path of found.toReversed()) {
           touch(state.pins, path);

@@ -31,8 +31,7 @@ session: saved in it and restored with it, so switching sessions switches them. 
 attached to one Neovim, each has its own files, in the same groups: every Pi's pins together, then
 every Pi's tracked files.
 
-Files deleted go from the list. Files moved by Pi's bash (`mv`, `git mv`, a folder above them too)
-keep their place under the new name: found there by inode, so no other file is taken for them.
+Files deleted or moved go from the list: a moved file is not followed to its new name.
 
 ## Modes
 

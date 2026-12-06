@@ -1,6 +1,4 @@
 import { statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
 
 export const MODES = ['off', 'writes', 'reads', 'all'] as const;
 export type Mode = typeof MODES[number];
@@ -15,7 +13,6 @@ export type Settings = {
  * it (the config's otherwise). */
 export type State = { settings: Partial<Settings>; reads: Times; writes: Times; pins: Times; lines: Record<string, number> };
 export type Entry = { path: string; time: number; line?: number };
-type Id = { dev: number; ino: number };
 
 // Kept per set: more than any list shows, so that files gone or a higher limit leave others to show.
 const KEEP = 200;
@@ -58,53 +55,7 @@ export function forget(state: State, gone: Iterable<string>) {
   }
 }
 
-export function rename(state: State, from: string, to: string) {
-  for (const times of sets(state)) {
-    if (!(from in times)) continue;
-    times[to] = Math.max(times[to] ?? 0, times[from]);
-    delete times[from];
-  }
-  if (from in state.lines) {
-    state.lines[to] = state.lines[from];
-    delete state.lines[from];
-  }
-}
-
-/** A file's identity, if it is one. */
-export function fileId(path: string): Id | undefined {
-  try {
-    const stat = statSync(path);
-    return stat.isFile() ? { dev: stat.dev, ino: stat.ino } : undefined;
-  } catch { return undefined; }
-}
-const exists = (path: string) => { try { statSync(path); return true; } catch { return false; } };
-
-/**
- * Where each file of `missing` went, as far as `command` (a shell command run in `cwd`) tells:
- * one of the paths it names, as the file's new name or the folder it went into, or the same for
- * a folder above it that went too; found there by its identity in `known`, so that no file is
- * mistaken for another. Those not found are left out.
- */
-export function moves(missing: string[], command: string, cwd: string, known: Map<string, Id>) {
-  const words = [...new Set(command.split(/[\s;&|()<>]+/)
-    .map(word => word.replace(/^['"]|['"]$/g, '').replace(/^~(?=\/|$)/, homedir()))
-    .filter(Boolean).map(word => resolve(cwd, word)))];
-  const found = new Map<string, string>();
-  for (const path of missing) {
-    const was = known.get(path);
-    if (!was) continue;
-    search: for (let gone = path; gone !== dirname(gone) && !exists(gone); gone = dirname(gone)) {
-      const rest = relative(gone, path);
-      for (const word of words) {
-        for (const to of [join(word, rest), join(word, basename(gone), rest)]) {
-          const now = fileId(to);
-          if (now?.dev === was.dev && now.ino === was.ino) {
-            found.set(path, to);
-            break search;
-          }
-        }
-      }
-    }
-  }
-  return found;
+/** Whether `path` is a file. */
+export function isFile(path: string) {
+  try { return statSync(path).isFile(); } catch { return false; }
 }

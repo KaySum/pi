@@ -583,7 +583,7 @@ test('a removal drops what each Pi had given by its own clock: a later pin of on
   await shows([value(shared)]);
 });
 
-test('a pin the editor does not take is sent once more, and said if that fails too', { skip }, async () => {
+test('a pin or unpin the editor does not take is sent once more, and said if that fails too', { skip }, async () => {
   const [a, b] = [await file('commit-pin.ts'), await file('second-pin.ts')];
   const p = await pi();
   // The editor refusing the next `fails` updates that carry `name`.
@@ -606,4 +606,13 @@ test('a pin the editor does not take is sent once more, and said if that fails t
   // The next update shows it.
   await p.fire('before_agent_start');
   await shows([value(b), value(a)]);
+  // Unpinning too: said if the editor takes neither update, the pin there till one is.
+  refuse('', 2);
+  assert.match(await p.harpoon({ action: 'unpin', files: [value(a)] }), /^Unpinned commit-pin\.ts for Pi, but the editor's list could not be updated \(refused\)/);
+  await shows([value(b), value(a)]);
+  await p.fire('before_agent_start');
+  await shows([value(b)]);
+  refuse('', 1);
+  assert.match(await p.harpoon({ action: 'unpin', files: [value(b)] }), /^Unpinned second-pin\.ts\n/);
+  await shows([]);
 });

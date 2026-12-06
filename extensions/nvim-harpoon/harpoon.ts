@@ -207,6 +207,13 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     return sending;
   }
 
+  // Send a change the tool says it made, once more if the editor did not take it: why it still
+  // did not, if so, for the tool to say, rather than a change that is not there.
+  async function commit() {
+    unsaved = true;
+    return await push() && await push();
+  }
+
   // The list as laid out now, once what this Pi gives is there.
   async function layout(remote: Remote): Promise<Layout | undefined> {
     await push();
@@ -397,18 +404,15 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         const theirs = found.filter(path => yours.has(path)), done = found.filter(path => !yours.has(path));
         // The first asked, newest: on top.
         for (const path of done.toReversed()) pin(state, path, at.get(path));
-        unsaved = true;
-        // Once more, if the editor did not take it: said, rather than a pin that is not there.
-        const unsent = done.length ? await push() && await push() : undefined;
-        if (done.length && !unsent) lines.push(`Pinned ${pinsSaid(done)}`);
-        if (done.length && unsent) lines.push(`Pinned ${pinsSaid(done)} for Pi, but the editor's list could not be updated (${unsent}): it shows them once it can`);
+        const unsent = done.length ? await commit() : undefined;
+        if (done.length) lines.push(`Pinned ${pinsSaid(done)}${unsent ? ` for Pi, but the editor's list could not be updated (${unsent}): it shows them once it can` : ''}`);
         if (theirs.length) lines.push(`Already in the user's own list, so not pinned: ${files(theirs)}`);
         if (missing.length) lines.push(`No such file: ${files(missing)}`);
       } else if (params.action === 'unpin') {
         const was = asked.filter(path => path in state.pins);
         for (const path of was) { delete state.pins[path]; delete state.lines[path]; }
-        changed();
-        if (was.length) lines.push(`Unpinned ${files(was)}`);
+        const unsent = was.length ? await commit() : undefined;
+        if (was.length) lines.push(`Unpinned ${files(was)}${unsent ? ` for Pi, but the editor's list could not be updated (${unsent}): they go from it once it can` : ''}`);
         const not = asked.filter(path => !was.includes(path));
         if (not.length) lines.push(`Not pinned: ${files(not)}`);
       }

@@ -14,8 +14,9 @@ export type Settings = {
 export type State = { settings: Partial<Settings>; reads: Times; writes: Times; pins: Times; lines: Record<string, number> };
 export type Entry = { path: string; time: number; line?: number };
 
-// Kept per set: more than any list shows, so that files gone or a higher limit leave others to show.
-const KEEP = 200;
+// Kept per set, the most recent: as many as the highest limit shows, so that files gone or a
+// higher limit leave others to show.
+export const KEEP = 100;
 
 export const empty = (): State => ({ settings: {}, reads: {}, writes: {}, pins: {}, lines: {} });
 
@@ -34,11 +35,24 @@ export function tracked(state: State, mode: Mode): Entry[] {
 let last = 0;
 /** Now, in ms, but always after the last: touches in one ms keep their order. */
 export const stamp = () => (last = Math.max(Date.now(), last + 1));
+/** Stamps from now on after every time in `state`: restored ones may be ahead of this clock. */
+export function after(state: State) {
+  for (const times of sets(state)) for (const time of Object.values(times)) last = Math.max(last, time);
+}
 
+/** Touch `path` now; the oldest past KEEP go. Those that went, by path. */
 export function touch(times: Times, path: string, time = stamp()) {
   times[path] = time;
-  const paths = Object.keys(times);
-  if (paths.length > KEEP) for (const { path } of byRecency(times).slice(KEEP)) delete times[path];
+  const gone = Object.keys(times).length > KEEP ? byRecency(times).slice(KEEP).map(entry => entry.path) : [];
+  for (const old of gone) delete times[old];
+  return gone;
+}
+
+/** Pin `path` now, at `line` or none; a pin that went past KEEP takes its line along. */
+export function pin(state: State, path: string, line?: number) {
+  for (const old of touch(state.pins, path)) delete state.lines[old];
+  if (line) state.lines[path] = line;
+  else delete state.lines[path];
 }
 
 /** The pins, newest first, each with its line, if it has one. */

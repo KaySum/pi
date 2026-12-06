@@ -27,10 +27,11 @@ Removing one of Pi's files takes it out of the list until Pi touches it again (r
 pins it anew). Pi is told, once before it next thinks, when you remove or take a file it pinned, but
 not one it tracked.
 
-Pi's items are never saved to harpoon's data file, and go when Pi detaches. They belong to the
-session: saved in it and restored with it, so switching sessions switches them. With several Pis
-attached to one Neovim, each has its own files, in the same groups: every Pi's pins together, then
-every Pi's tracked files.
+Pi's items are never saved to harpoon's data file, and go when Pi detaches (with harpoon's menu
+open, once it closes: what you did in it stays yours). They belong to the session: saved in it
+and restored with it, so switching sessions switches them. With several Pis attached to one
+Neovim, each has its own files, in the same groups: every Pi's pins together, then every Pi's
+tracked files.
 
 Files deleted or moved go from the list: a moved file is not followed to its new name.
 
@@ -60,8 +61,9 @@ counts once, at its latest touch.
 ```
 
 `trackedLimit` and `pinnedLimit` are how many tracked and pinned files to show, 0-100, or `false`
-for all of them. Files over a limit are kept, not shown: a lower one hides the oldest, a higher
-one brings them back. `separatorsBetweenGroups` is whether the menu shows a line naming each group.
+for all Pi keeps. It keeps the 100 most recent of each (files read, written, pinned); older ones
+go. Those kept over a limit are hidden, not gone: a lower limit hides the oldest, a higher one
+brings them back. `separatorsBetweenGroups` is whether the menu shows a line naming each group.
 A setting that is wrong or unknown is said as the session starts, and the default used for it.
 `/nvim-harpoon-config` changes the file and applies it at once. `/nvim-harpoon-mode` and
 `/nvim-harpoon-limit` change a setting for the session only: kept in it, over the config's until

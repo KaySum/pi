@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import {
-  MODES, byRecency, empty, forget, isFile, paths, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
+  KEEP, MODES, after, byRecency, empty, forget, isFile, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
 } from './files.ts';
 
 const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
@@ -14,7 +14,7 @@ const call = module('nvim_harpoon', MODULE);
 const TYPE = 'nvim-harpoon';
 const STATUS = 'nvim-harpoon';
 const GROUPS = ['tracked', 'pinned', 'all'] as const;
-const MAX_LIMIT = 100;
+const MAX_LIMIT = KEEP;
 
 // Each setting: whether a value (as JSON has it) is one, the value written in a command, how it
 // is shown, the words to complete, and what it takes.
@@ -41,7 +41,7 @@ const SETTINGS: { [K in keyof Settings]: Spec<Settings[K]> } = {
 };
 const NAMES = Object.keys(SETTINGS) as (keyof Settings)[];
 const DEFAULTS: Settings = { mode: 'all', trackedLimit: 10, pinnedLimit: 10, separatorsBetweenGroups: false };
-const isName = (name: string): name is keyof Settings => name in SETTINGS;
+const isName = (name: string): name is keyof Settings => Object.hasOwn(SETTINGS, name);
 const show = <K extends keyof Settings>(name: K, value: Settings[K]) => SETTINGS[name].show(value);
 /** Those of `values` that are settings' values, by name; and what is wrong with the others. */
 function settings(values: Record<string, unknown>) {
@@ -53,9 +53,6 @@ function settings(values: Record<string, unknown>) {
   }
   return { valid, wrong };
 }
-// Pi's files of a group sent to the editor, with no limit too: so many that one Pi's files the
-// user has leave others to show.
-const SENT = 200;
 
 // :PiHarpoon and its siblings in Neovim, their arguments sent to Pi; gone with the attachment,
 // unless another Pi attached since has them as its own.
@@ -161,7 +158,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   function save() {
     if (!unsaved) return;
     unsaved = false;
-    pi.appendEntry(TYPE, state);
+    // A copy: Pi keeps what it is given, and the state changes on.
+    pi.appendEntry(TYPE, structuredClone(state));
   }
   // The state of the session's branch, as last saved there.
   function restore(ctx: ExtensionContext) {
@@ -171,6 +169,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     const saved = ctx.sessionManager.getBranch()
       .filter(entry => entry.type === 'custom' && entry.customType === TYPE).at(-1) as { data?: unknown } | undefined;
     state = restored(saved?.data) ?? empty();
+    after(state);
     unsaved = false;
     facts = [];
     void push();
@@ -184,16 +183,17 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   }
 
   // What this Pi gives the editor, sent in order: each send reads the state as it is then.
-  let sending = Promise.resolve();
+  // Each send resolves to why it failed, if it did.
+  let sending: Promise<string | undefined> = Promise.resolve(undefined);
   function push() {
     sending = sending.then(async () => {
       const remote = nvim();
       ui?.setStatus(STATUS, remote ? `harpoon:${mode()}` : undefined);
-      if (!remote) return;
+      if (!remote) return undefined;
       if (prune()) unsaved = true;
       const now = current();
       const given = {
-        pinned: pinned(state).slice(0, SENT), tracked: tracked(state, now.mode).slice(0, SENT),
+        pinned: pinned(state), tracked: tracked(state, now.mode).slice(0, KEEP),
         limits: { tracked: now.trackedLimit, pinned: now.pinnedLimit },
         separators: now.separatorsBetweenGroups,
       };
@@ -202,6 +202,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         harpoon = found ?? harpoon;
         failure = undefined;
       } catch (error) { failure = errorText(error); }
+      return failure;
     });
     return sending;
   }
@@ -209,7 +210,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // The list as laid out now, once what this Pi gives is there.
   async function layout(remote: Remote): Promise<Layout | undefined> {
     await push();
-    return (await call(remote, 'inspect')) ?? undefined;
+    const laid = await call(remote, 'inspect');
+    harpoon = laid !== false;
+    return laid || undefined;
   }
 
   const nvim = useRemote(pi, remote => {
@@ -219,7 +222,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       if (gone.length) facts.push(`the user removed ${files(gone)} from their harpoon list`);
       if (mine.length) facts.push(`the user added ${files(mine)} to their own part of the harpoon list: no longer Pi's pins`);
       forget(state, [...removed, ...taken]);
-      unsaved = true;
+      changed();
     });
     // Fitted to where messages go: a longer one would stop the editor at "Press ENTER".
     const say = (said: string) => withKit(remote, 'kit.say(...)', [said]).catch(() => {});
@@ -387,21 +390,18 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       const lines: string[] = [];
       if (params.action === 'pin') {
         const missing = asked.filter(path => !isFile(path)), found = asked.filter(path => isFile(path));
-        // The first asked, newest: on top.
-        for (const path of found.toReversed()) {
-          touch(state.pins, path);
-          if (at.get(path)) state.lines[path] = at.get(path)!;
-          else delete state.lines[path];
-        }
-        unsaved = true;
+        // The user's own first: pinning one would only take the place of another pin.
         const laid = await layout(remote);
         if (laid === undefined) throw new Error(harpoon === false ? 'harpoon is not installed in Neovim' : failure ?? 'harpoon is not in use');
         const yours = new Set(laid.slots.filter(slot => slot.group === 'user').map(slot => slot.path));
-        const theirs = found.filter(path => yours.has(path));
-        for (const path of theirs) { delete state.pins[path]; delete state.lines[path]; }
-        changed();
-        const done = found.filter(path => !yours.has(path));
-        if (done.length) lines.push(`Pinned ${pinsSaid(done)}`);
+        const theirs = found.filter(path => yours.has(path)), done = found.filter(path => !yours.has(path));
+        // The first asked, newest: on top.
+        for (const path of done.toReversed()) pin(state, path, at.get(path));
+        unsaved = true;
+        // Once more, if the editor did not take it: said, rather than a pin that is not there.
+        const unsent = done.length ? await push() && await push() : undefined;
+        if (done.length && !unsent) lines.push(`Pinned ${pinsSaid(done)}`);
+        if (done.length && unsent) lines.push(`Pinned ${pinsSaid(done)} for Pi, but the editor's list could not be updated (${unsent}): it shows them once it can`);
         if (theirs.length) lines.push(`Already in the user's own list, so not pinned: ${files(theirs)}`);
         if (missing.length) lines.push(`No such file: ${files(missing)}`);
       } else if (params.action === 'unpin') {

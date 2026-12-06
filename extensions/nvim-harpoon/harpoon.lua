@@ -17,19 +17,35 @@ if not S then
 	-- false for none.
 	-- managed: by value, what was last placed: { path, group, owners, time, line? }.
 	-- users: the user's values when last laid out; nil until first, so that those there are no news.
-	-- dropped: by path, when the user last removed or took it: entries touched before stay out.
+	-- dropped: by channel, then path, the newest time that Pi had given it when the user removed or
+	-- took it: its entries no newer stay out. Each Pi's own, as each has its own clock.
 	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
 	S = { pis = {}, managed = {}, dropped = {}, jumped = {} }
 	package.loaded[KEY] = S
 
-	local function now()
-		local sec, usec = vim.uv.gettimeofday()
-		return sec * 1000 + math.floor(usec / 1000)
-	end
-
 	local function menu_open()
 		local ui = S.harpoon and S.harpoon.ui
-		return ui and ui.win_id ~= nil and vim.api.nvim_win_is_valid(ui.win_id)
+		return ui and ui.win_id ~= nil and vim.api.nvim_win_is_valid(ui.win_id) or false
+	end
+	S.menu_open = menu_open
+
+	-- Drop `path` from what each Pi had given until now, by that Pi's own clock: its stamps may run
+	-- ahead of this one and of other Pis'.
+	local function drop(path)
+		for channel, pi in pairs(S.pis) do
+			local latest
+			for _, kind in ipairs({ "pinned", "tracked" }) do
+				for _, entry in ipairs(pi[kind]) do
+					if entry.path == path then
+						latest = math.max(latest or entry.time, entry.time)
+					end
+				end
+			end
+			if latest then
+				S.dropped[channel] = S.dropped[channel] or {}
+				S.dropped[channel][path] = latest
+			end
+		end
 	end
 
 	-- The user's slots of `list`, in order, holes and all, but not those after the first item of
@@ -84,7 +100,7 @@ if not S then
 		local by = {}
 		for channel, pi in pairs(S.pis) do
 			for _, entry in ipairs(pi[kind]) do
-				local dropped = S.dropped[entry.path]
+				local dropped = (S.dropped[channel] or {})[entry.path]
 				local value = Path:new(entry.path):make_relative(root)
 				if not (dropped and entry.time <= dropped) and take(pi, entry, value) then
 					local found = by[value]
@@ -109,6 +125,11 @@ if not S then
 		S.scheduled = false
 		if not S.harpoon or menu_open() then
 			-- The menu's edits arrive with its save; its closing brings this back.
+			return
+		end
+		if next(S.pis) == nil then
+			-- The last Pi went while the menu was open: gone now, its items known by what they are.
+			S.unpatch()
 			return
 		end
 		local list = S.harpoon:list()
@@ -151,12 +172,11 @@ if not S then
 			end
 		end
 		if #removed > 0 or #taken > 0 then
-			local at = now()
 			for _, path in ipairs(removed) do
-				S.dropped[path] = at
+				drop(path)
 			end
 			for _, path in ipairs(taken) do
-				S.dropped[path] = at
+				drop(path)
 			end
 			for _, pi in pairs(S.pis) do
 				pcall(pi.notify, "nvim-harpoon:changed", { removed = removed, taken = taken })
@@ -388,10 +408,10 @@ function auto.set(state)
 end
 
 -- The list as laid out now: each slot's value, its absolute path, group (user, pinned, tracked,
--- or hole), and whether this Pi gave it. Nil while harpoon is not in use.
+-- or hole), and whether this Pi gave it; harpoon loaded for it, if lazy. False if it cannot be.
 function auto.inspect()
-	if not S.harpoon then
-		return vim.NIL
+	if not S.patch() then
+		return false
 	end
 	S.reconcile()
 	local list = S.harpoon:list()
@@ -410,8 +430,10 @@ function auto.inspect()
 end
 
 remote.on_detach(function()
-	S.pis[channel] = nil
-	if next(S.pis) == nil then
+	S.pis[channel], S.dropped[channel] = nil, nil
+	-- With the menu open, harpoon stays as it is until it closes: its save would otherwise make
+	-- Pi's items the user's.
+	if next(S.pis) == nil and not S.menu_open() then
 		S.unpatch()
 	else
 		S.schedule()

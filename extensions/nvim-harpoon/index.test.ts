@@ -12,6 +12,7 @@ import { connect } from '../nvim-remote/remote.ts';
 import registerRemote from '../nvim-remote/index.ts';
 import type { Remote } from '../nvim-remote/api.ts';
 import registerHarpoon from './harpoon.ts';
+import { KEEP, after as stampAfter, byRecency, empty, pin, touch } from './files.ts';
 
 const LAZY = join(homedir(), '.local/share/nvim/lazy');
 const plugins = ['harpoon', 'plenary.nvim'].map(name => join(LAZY, name));
@@ -59,7 +60,8 @@ async function pi(branch: Entry[] = []) {
     getActiveTools: () => active,
     setActiveTools: (names: string[]) => { active = names; },
     registerCommand: (name: string, command: Command) => { commands[name] = command; },
-    appendEntry: (customType: string, data: unknown) => { branch.push({ type: 'custom', customType, data: structuredClone(data) }); },
+    // As Pi's own: the data kept as given, not a copy.
+    appendEntry: (customType: string, data: unknown) => { branch.push({ type: 'custom', customType, data }); },
   } as unknown as ExtensionAPI;
   const ctx = {
     cwd: work, hasUI: true, sessionManager: { getBranch: () => branch },
@@ -441,4 +443,167 @@ test('the commands in Neovim reach Pi', { skip }, async () => {
   await lua(`vim.cmd('PiHarpoonConfig pinnedLimit 3')`);
   await eventually(async () => (await p.run('nvim-harpoon-config')).includes('pinnedLimit 3'));
   assert.deepEqual(await lua(`return vim.fn.getcompletion('PiHarpoonConfig mode ', 'cmdline')`), ['off', 'writes', 'reads', 'all', 'reset']);
+});
+
+
+test('a session\'s saved states stay as saved: going back in its tree restores the pins and settings then', { skip }, async () => {
+  const [a, b] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(a)] });
+  await p.fire('agent_end');
+  const then = p.branch.length;
+  await p.harpoon({ action: 'pin', files: [value(b)] });
+  await p.run('nvim-harpoon-mode', 'writes');
+  await p.fire('agent_end');
+  await shows([value(b), value(a)]);
+  p.branch.length = then;
+  await p.fire('session_tree');
+  await shows([value(a)]);
+  assert.match(await p.run('nvim-harpoon-mode'), /^mode all:/);
+});
+
+test('the last Pi detaching with the menu open: closing the menu adds none of Pi\'s files, nor saves them', { skip }, async () => {
+  const [a, mine] = [await file('must-never-save-pi.ts'), await file()];
+  await add(mine);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(a)] });
+  await shows([value(mine), value(a)]);
+  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())`);
+  await p.shutdown();
+  p.nvim.close();
+  running.delete(p);
+  // Detached; harpoon wrapped still, until the menu closes.
+  await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
+  await lua(`require('harpoon').ui:toggle_quick_menu()`);
+  await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
+  await shows([value(mine)]);
+  assert.doesNotMatch(await saved(), /must-never-save-pi/);
+});
+
+test('settings named as an object\'s own properties are unknown ones, said, not thrown', { skip }, async () => {
+  const path = join(dir, 'agent', 'nvim-harpoon.json');
+  await writeFile(path, JSON.stringify({ constructor: 12, toString: false, hasOwnProperty: 1 }));
+  after(() => rm(path, { force: true }));
+  const p = await pi();
+  assert.match(await p.run('nvim-harpoon'), /no setting constructor; no setting toString; no setting hasOwnProperty/);
+  for (const name of ['constructor', 'toString', '__proto__']) {
+    assert.match(await p.run('nvim-harpoon-config', `${name} reset`), /Usage/);
+  }
+});
+
+test('stored sets keep the most recent KEEP; a pin gone past it takes its line along', () => {
+  const state = empty();
+  for (let i = 0; i < KEEP + 20; i++) touch(state.reads, `/r${i}`);
+  assert.equal(Object.keys(state.reads).length, KEEP);
+  assert.equal(byRecency(state.reads)[0].path, `/r${KEEP + 19}`);
+  for (let i = 0; i < KEEP + 20; i++) pin(state, `/p${i}`, i + 1);
+  assert.equal(Object.keys(state.pins).length, KEEP);
+  assert.deepEqual(Object.keys(state.lines).sort(), Object.keys(state.pins).sort());
+  // Pinned again without a line: none.
+  pin(state, `/p${KEEP + 19}`);
+  assert.equal(state.lines[`/p${KEEP + 19}`], undefined);
+});
+
+test('a restored state ahead of this clock: a fresh touch still goes on top', () => {
+  const ahead = Date.now() + 3_600_000;
+  const state = { ...empty(), pins: { '/a': ahead + 1, '/b': ahead } };
+  stampAfter(state);
+  pin(state, '/b');
+  assert.deepEqual(byRecency(state.pins).map(entry => entry.path), ['/b', '/a']);
+});
+
+test('the last Pi detaching with the menu open keeps the user\'s items as they are, by what they are, not their text', { skip }, async () => {
+  const [spaced, same, padded] = [await file('same '), await file('same'), await file(' pin-with-spaces ')];
+  await add(spaced);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [same, padded] });
+  await shows([value(spaced), value(same), value(padded)]);
+  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())`);
+  await p.shutdown();
+  p.nvim.close();
+  running.delete(p);
+  await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
+  await lua(`require('harpoon').ui:toggle_quick_menu()`);
+  await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
+  await shows([value(spaced)]);
+  const data = await saved();
+  assert.match(data, /same \\"/);
+  assert.doesNotMatch(data, /same\\"|pin-with-spaces/);
+});
+
+test('pinning files the user has already costs no pin, at the cap too', { skip }, async () => {
+  const pins = await Promise.all(Array.from({ length: KEEP }, () => file()));
+  const mine = await file();
+  await add(mine);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: pins });
+  const said = await p.harpoon({ action: 'pin', files: [mine] });
+  assert.match(said, /Already in the user's own list/);
+  // Every pin there was, the oldest too, and the user's file not among them.
+  const now = said.split('Pinned now: ')[1].split(', ');
+  assert.equal(now.length, KEEP);
+  assert.ok(now.includes(value(pins[0])) && !now.includes(value(mine)));
+});
+
+test('a pin the user removes stays out, its stamp ahead of the editor\'s clock or not', { skip }, async () => {
+  const [a, b] = [await file(), await file()];
+  const ahead = Date.now() + 3_600_000;
+  const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [a]: ahead + 1, [b]: ahead } } }]);
+  await shows([value(a), value(b)]);
+  await remove(a);
+  await delay(150);
+  await shows([value(b)]);
+  await p.fire('before_agent_start');
+  await shows([value(b)]);
+});
+
+test('a removal drops what each Pi had given by its own clock: a later pin of one is shown, its clock behind the other\'s or not', { skip }, async () => {
+  const shared = await file();
+  const one = await pi(), two = await pi();
+  // As each Pi would send it, at times of its own: two's far ahead of one's.
+  const give = (p: { nvim: Remote }, time: number) => p.nvim.lua(`return remote.nvim_harpoon.set(...)`, [{
+    pinned: [{ path: shared, time }], tracked: [], limits: { tracked: 10, pinned: 10 }, separators: false,
+  }]);
+  // Their own sends (of nothing) settled first, so as not to come after these.
+  const settled = () => Promise.all([one.fire('before_agent_start'), two.fire('before_agent_start')]);
+  await settled();
+  await give(one, 100);
+  await give(two, 1000);
+  await shows([value(shared)]);
+  await remove(shared);
+  await shows([]);
+  await settled();
+  // The old ones again: still out.
+  await give(one, 100);
+  await give(two, 1000);
+  await delay(100);
+  await shows([]);
+  // One pins it anew, after its own 100 though before two's 1000: shown.
+  await give(one, 101);
+  await shows([value(shared)]);
+});
+
+test('a pin the editor does not take is sent once more, and said if that fails too', { skip }, async () => {
+  const [a, b] = [await file('commit-pin.ts'), await file('second-pin.ts')];
+  const p = await pi();
+  // The editor refusing the next `fails` updates that carry `name`.
+  const refuse = (name: string, fails: number) => {
+    const lua = p.nvim.lua;
+    p.nvim.lua = async (code, args = [], options) => {
+      if (fails > 0 && args[0] === 'set' && JSON.stringify(args).includes(name)) {
+        fails--;
+        throw new Error('refused');
+      }
+      return lua(code, args, options);
+    };
+  };
+  refuse('commit-pin', 1);
+  assert.match(await p.harpoon({ action: 'pin', files: [value(a)] }), /^Pinned commit-pin\.ts\n/);
+  await shows([value(a)]);
+  refuse('second-pin', 2);
+  assert.match(await p.harpoon({ action: 'pin', files: [value(b)] }), /could not be updated \(refused\)/);
+  await shows([value(a)]);
+  // The next update shows it.
+  await p.fire('before_agent_start');
+  await shows([value(b), value(a)]);
 });

@@ -7,7 +7,7 @@ export type Times = Record<string, number>;
 /** How many files of a group to show; false for no limit. */
 export type Limit = number | false;
 export type Settings = {
-  mode: Mode; trackedLimit: Limit; pinnedLimit: Limit; gapsBetweenGroups: boolean;
+  mode: Mode; trackedLimit: Limit; pinnedLimit: Limit; separatorsBetweenGroups: boolean;
 };
 /** A session's files, the lines pins are at (of those pinned at one), and the settings changed in
  * it (the config's otherwise). */

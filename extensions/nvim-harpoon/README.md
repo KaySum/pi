@@ -13,9 +13,10 @@ Three groups, top to bottom:
 2. **Pinned**: files Pi pins with its tool, newest first, up to the pinned limit (10 by default).
 3. **Tracked**: files Pi touched on its own, newest first, up to the tracked limit (10 by default).
 
-With `"gapsBetweenGroups": true` in the [config](#config), harpoon's menu shows a blank line
-between groups that have files. It is only drawn, not in the list: numbers (`<leader>3`, the
-menu's own) count files alone, and nothing of it is saved. Elsewhere the list shows no gaps.
+With `"separatorsBetweenGroups": true` in the [config](#config), harpoon's menu separates groups that
+have files with a dimmed line naming the group below (`── pinned ──`, `── tracked ──`), never
+above the first. It is only drawn, not in the list: numbers (`<leader>3`, the menu's own) count
+files alone, and nothing of it is saved. Elsewhere the list shows no separators.
 
 A file is in one group only: yours first, then pinned. Whatever you do to the list (`add`, the
 menu, removing), Pi's items go back to their groups below yours; moving one in the menu does not make
@@ -54,13 +55,13 @@ counts once, at its latest touch.
   "mode": "all",
   "trackedLimit": 10,
   "pinnedLimit": 10,
-  "gapsBetweenGroups": false
+  "separatorsBetweenGroups": false
 }
 ```
 
 `trackedLimit` and `pinnedLimit` are how many tracked and pinned files to show, 0-100, or `false`
 for all of them. Files over a limit are kept, not shown: a lower one hides the oldest, a higher
-one brings them back. `gapsBetweenGroups` is whether the menu shows a blank line between groups.
+one brings them back. `separatorsBetweenGroups` is whether the menu shows a line naming each group.
 A setting that is wrong or unknown is said as the session starts, and the default used for it.
 `/nvim-harpoon-config` changes the file and applies it at once. `/nvim-harpoon-mode` and
 `/nvim-harpoon-limit` change a setting for the session only: kept in it, over the config's until

@@ -13,7 +13,7 @@ local KEY = "nvim_harpoon.v1"
 local S = package.loaded[KEY]
 
 if not S then
-	-- pis: by channel, { notify, pinned, tracked, limits, gaps }, each entry { path, time }; a limit
+	-- pis: by channel, { notify, pinned, tracked, limits, separators }, each entry { path, time }; a limit
 	-- false for none.
 	-- managed: by value, what was last placed: { path, group, owners, time, line? }.
 	-- users: the user's values when last laid out; nil until first, so that those there are no news.
@@ -267,21 +267,23 @@ if not S then
 		end
 
 		-- Drawn in the menu, not in the list, so that its lines and numbers are those of the files:
-		-- with gapsBetweenGroups (if any Pi wants them), a blank line between groups; and after a pin
-		-- at a line, the line, until the user's first jump to it has gone there.
+		-- with separatorsBetweenGroups (if any Pi wants them), a line naming the group below, between
+		-- groups (never above the first); and after a pin at a line, the line, until the user's first
+		-- jump to it has gone there.
 		local ns = vim.api.nvim_create_namespace("nvim_harpoon_menu")
 		local function decorate(event)
 			if harpoon.ui.active_list ~= S.list then
 				return
 			end
-			local gaps, before = any("gaps"), nil
+			local separators, before = any("separators"), nil
 			for i = 1, S.list._length do
 				local item = S.list.items[i]
 				if item then
 					local managed = S.managed[item.value]
 					local group = managed and managed.group or "user"
-					if gaps and before and group ~= before then
-						vim.api.nvim_buf_set_extmark(event.bufnr, ns, i - 1, 0, { virt_lines = { { { "" } } }, virt_lines_above = true })
+					if separators and before and group ~= before then
+						local label = { { { "── " .. group .. " ──", "Comment" } } }
+						vim.api.nvim_buf_set_extmark(event.bufnr, ns, i - 1, 0, { virt_lines = label, virt_lines_above = true })
 					end
 					before = group
 					if group == "pinned" and managed.line and S.jumped[managed.path] ~= managed.time then
@@ -361,7 +363,7 @@ local auto = {}
 remote.nvim_harpoon = auto
 
 -- This Pi's files: `pinned` and `tracked`, lists of { path, time, line? }, newest first; `limits`, how
--- many of each to show (false for all); `gaps`, whether to draw a gap between groups in the menu.
+-- many of each to show (false for all); `separators`, whether to name groups in the menu.
 -- Whether harpoon is there to show them in; nil if not asked, as there
 -- was nothing to show.
 function auto.set(state)
@@ -372,7 +374,7 @@ function auto.set(state)
 		pinned = state.pinned,
 		tracked = state.tracked,
 		limits = state.limits,
-		gaps = state.gaps,
+		separators = state.separators,
 	}
 	-- Nothing to show needs no harpoon: it is not loaded for it.
 	if not S.harpoon and #state.pinned == 0 and #state.tracked == 0 then

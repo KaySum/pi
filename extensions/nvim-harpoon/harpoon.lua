@@ -433,10 +433,12 @@ function auto.inspect()
 	end
 	S.reconcile()
 	local list = S.harpoon:list()
+	-- With a menu open, S.managed still describes the menu's list, which may be another root's.
+	local known = list == S.list and S.managed or {}
 	local slots = {}
 	for i = 1, list._length do
 		local item = list.items[i]
-		local managed = item and S.managed[item.value]
+		local managed = item and known[item.value]
 		slots[i] = {
 			value = item and item.value or "",
 			path = item and S.absolute(list, item.value) or "",

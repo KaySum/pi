@@ -681,3 +681,25 @@ test('with the editor in /, a user\'s file Pi touches stays theirs, listed and s
     await lua(`vim.api.nvim_set_current_dir(...)`, work);
   }
 });
+
+test('with the menu of another directory\'s list open, a user\'s file in this one is still theirs', { skip }, async () => {
+  const [there, here] = [await file('same.ts'), await file('next/same.ts')];
+  const next = join(work, 'next');
+  const cd = (path: string) => lua(`vim.api.nvim_set_current_dir(...)`, path);
+  await cd(next);
+  try {
+    await add(here);
+    await cd(work);
+    const p = await pi();
+    await p.harpoon({ action: 'pin', files: [there] });
+    await shows(['same.ts']);
+    await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())`);
+    await cd(next);
+    assert.match(await p.harpoon({ action: 'pin', files: [here] }), /Already in the user's own list/);
+    assert.match(await p.harpoon({ action: 'list' }), /Pinned now: same\.ts$/m);
+    await lua(`require('harpoon').ui:toggle_quick_menu()`);
+  } finally {
+    await lua(`require('harpoon'):list():clear()`);
+    await cd(work);
+  }
+});

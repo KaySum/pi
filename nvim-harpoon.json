@@ -1,4 +1,4 @@
 {
   "trackedLimit": 5,
-  "gapsBetweenGroups": true
+  "separatorsBetweenGroups": true
 }

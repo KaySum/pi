@@ -616,3 +616,26 @@ test('a pin or unpin the editor does not take is sent once more, and said if tha
   assert.match(await p.harpoon({ action: 'unpin', files: [value(b)] }), /^Unpinned second-pin\.ts\n/);
   await shows([]);
 });
+
+test('a file the user has, however spelled, is theirs: Pi\'s copy of it neither shows, nor takes a slot, nor moves their cursor', { skip }, async () => {
+  const [target, other] = [await file('target.ts'), await file('other.ts')];
+  await writeFile(target, 'one\ntwo\nthree\nfour\nfive\n');
+  await mkdir(join(work, 'sub'), { recursive: true });
+  // Pi's pins, newest the user's file at line 3, and one slot for each group.
+  const now = Date.now();
+  const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: {
+    ...empty(), settings: { trackedLimit: 1, pinnedLimit: 1 }, pins: { [target]: now, [other]: now - 1 }, lines: { [target]: 3 },
+  } }]);
+  let before: string | undefined;
+  for (const spelling of ['./target.ts', 'sub/../target.ts', target]) {
+    // The user's last spelling out, as they would remove it, then this one in.
+    if (before) await lua(`require('harpoon'):list():remove({ value = ... })`, before);
+    if (before) await shows([value(other)]);
+    await lua(`require('harpoon'):list():add({ value = ..., context = { row = 1, col = 0 } })`, spelling);
+    before = spelling;
+    await p.result('read', { path: other });
+    await p.result('read', { path: target });
+    await shows([spelling, value(other)]);
+    assert.equal(await lua(`vim.cmd.enew(); require('harpoon'):list():select(1); return vim.fn.line('.')`), 1);
+  }
+});

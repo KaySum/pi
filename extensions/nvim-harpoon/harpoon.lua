@@ -36,7 +36,7 @@ if not S then
 			local latest
 			for _, kind in ipairs({ "pinned", "tracked" }) do
 				for _, entry in ipairs(pi[kind]) do
-					if entry.path == path then
+					if vim.fs.normalize(entry.path) == path then
 						latest = math.max(latest or entry.time, entry.time)
 					end
 				end
@@ -74,11 +74,9 @@ if not S then
 		S.managed = {}
 	end
 
+	-- A file's identity, however spelled (`./a`, `b/../a`, absolute): its normalized absolute path.
 	local function absolute(list, value)
-		if value:sub(1, 1) == "/" then
-			return value
-		end
-		return vim.fs.normalize(list.config.get_root_dir() .. "/" .. value)
+		return vim.fs.normalize(value:sub(1, 1) == "/" and value or list.config.get_root_dir() .. "/" .. value)
 	end
 	S.absolute = absolute
 
@@ -92,21 +90,22 @@ if not S then
 		return false
 	end
 
-	-- Entries of every Pi's `kind`, by value: newest first, each once, with the Pis that gave it.
-	-- `take(pi, entry, value)` says whether to keep an entry.
+	-- Entries of every Pi's `kind`, by file: newest first, each once, with the Pis that gave it.
+	-- `take(pi, entry, id)` says whether to keep an entry, `id` its file's identity.
 	local function merged(list, kind, take)
 		local Path = require("plenary.path")
 		local root = list.config.get_root_dir()
 		local by = {}
 		for channel, pi in pairs(S.pis) do
 			for _, entry in ipairs(pi[kind]) do
-				local dropped = (S.dropped[channel] or {})[entry.path]
-				local value = Path:new(entry.path):make_relative(root)
-				if not (dropped and entry.time <= dropped) and take(pi, entry, value) then
-					local found = by[value]
+				local id = vim.fs.normalize(entry.path)
+				local dropped = (S.dropped[channel] or {})[id]
+				if not (dropped and entry.time <= dropped) and take(pi, entry, id) then
+					local found = by[id]
 					if not found then
-						found = { value = value, path = entry.path, time = entry.time, line = entry.line, owners = {} }
-						by[value] = found
+						local value = Path:new(id):make_relative(root)
+						found = { value = value, path = id, time = entry.time, line = entry.line, owners = {} }
+						by[id] = found
 					elseif entry.time > found.time then
 						found.time, found.line = entry.time, entry.line
 					end
@@ -156,11 +155,13 @@ if not S then
 			end
 		end
 		local slots, n = user_slots(list)
-		local users = {}
+		-- The user's items, by value as they spelled it, and by the file it is.
+		local users, owned = {}, {}
 		for i = 1, n do
 			local item = slots[i]
 			if item then
 				users[item.value] = true
+				owned[absolute(list, item.value)] = true
 				if S.users and not S.users[item.value] then
 					taken[#taken + 1] = absolute(list, item.value)
 				end
@@ -186,24 +187,24 @@ if not S then
 		-- Each Pi's own limits, on what it would add.
 		local function limited(kind, skip)
 			local counts = {}
-			return merged(list, kind, function(pi, _, value)
+			return merged(list, kind, function(pi, _, id)
 				local limit, count = pi.limits[kind], counts[pi] or 0
-				if skip(value) or (limit and count >= limit) then
+				if skip(id) or (limit and count >= limit) then
 					return false
 				end
 				counts[pi] = count + 1
 				return true
 			end)
 		end
-		local pinned = limited("pinned", function(value)
-			return users[value]
+		local pinned = limited("pinned", function(id)
+			return owned[id]
 		end)
 		local is_pinned = {}
 		for _, entry in ipairs(pinned) do
-			is_pinned[entry.value] = true
+			is_pinned[entry.path] = true
 		end
-		local tracked = limited("tracked", function(value)
-			return users[value] or is_pinned[value]
+		local tracked = limited("tracked", function(id)
+			return owned[id] or is_pinned[id]
 		end)
 
 		local existing = {}
@@ -319,8 +320,12 @@ if not S then
 			if not (S.list and event and event.buffer) then
 				return
 			end
-			local name = vim.api.nvim_buf_get_name(event.buffer)
-			local pin = S.managed[require("plenary.path"):new(name):make_relative(S.list.config.get_root_dir())]
+			local id, pin = vim.fs.normalize(vim.api.nvim_buf_get_name(event.buffer)), nil
+			for _, managed in pairs(S.managed) do
+				if managed.path == id then
+					pin = managed
+				end
+			end
 			if not (pin and pin.line and S.jumped[pin.path] ~= pin.time) then
 				return
 			end

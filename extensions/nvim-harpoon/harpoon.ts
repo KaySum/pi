@@ -36,10 +36,10 @@ const SETTINGS: { [K in keyof Settings]: Spec<Settings[K]> } = {
     is: (value): value is Mode => MODES.includes(value as Mode), parse: text => MODES.find(mode => mode === text),
     show: String, words: [...MODES], takes: MODES.join(', '),
   },
-  trackedLimit: limit, pinnedLimit: limit, gapsBetweenGroups: flag, skipEmptySlotsInNumbering: flag,
+  trackedLimit: limit, pinnedLimit: limit, gapsBetweenGroups: flag,
 };
 const NAMES = Object.keys(SETTINGS) as (keyof Settings)[];
-const DEFAULTS: Settings = { mode: 'all', trackedLimit: 10, pinnedLimit: false, gapsBetweenGroups: false, skipEmptySlotsInNumbering: false };
+const DEFAULTS: Settings = { mode: 'all', trackedLimit: 10, pinnedLimit: false, gapsBetweenGroups: false };
 const isName = (name: string): name is keyof Settings => name in SETTINGS;
 const show = <K extends keyof Settings>(name: K, value: Settings[K]) => SETTINGS[name].show(value);
 /** Those of `values` that are settings' values, by name; and what is wrong with the others. */
@@ -201,7 +201,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       const given = {
         pinned: byRecency(state.pins).slice(0, SENT), tracked: tracked(state, now.mode).slice(0, SENT),
         limits: { tracked: now.trackedLimit, pinned: now.pinnedLimit },
-        gaps: now.gapsBetweenGroups, skip: now.skipEmptySlotsInNumbering,
+        gaps: now.gapsBetweenGroups,
       };
       try {
         const found = await call(remote, 'set', [given]);

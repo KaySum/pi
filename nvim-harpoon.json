@@ -1,5 +1,4 @@
 {
   "trackedLimit": 5,
-  "gapsBetweenGroups": true,
-  "skipEmptySlotsInNumbering": true
+  "gapsBetweenGroups": true
 }

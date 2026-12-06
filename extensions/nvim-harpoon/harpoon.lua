@@ -192,17 +192,10 @@ if not S then
 			end
 		end
 		local items, managed = {}, {}
-		local gaps = any("gaps")
 		for i = 1, n do
 			items[i] = slots[i]
 		end
 		for _, group in ipairs({ { "pinned", pinned }, { "tracked", tracked } }) do
-			-- A hole between groups (if any Pi wants them), never before the first or after the last.
-			-- Harpoon's add fills the first hole: with none of their own, the user's next item lands at
-			-- the end of their group.
-			if gaps and n > 0 and #group[2] > 0 then
-				n = n + 1
-			end
 			for _, entry in ipairs(group[2]) do
 				n = n + 1
 				items[n] = existing[entry.value] or { value = entry.value, context = { row = 1, col = 0 } }
@@ -234,12 +227,8 @@ if not S then
 		if not ok or type(harpoon) ~= "table" or not harpoon.list then
 			return false
 		end
-		local List, UI = require("harpoon.list"), require("harpoon.ui")
-		local original = {
-			add = List.add, prepend = List.prepend, encode = List.encode,
-			select = List.select, next = List.next, prev = List.prev,
-		}
-		S.original_menu = UI.select_menu_item
+		local List = require("harpoon.list")
+		local original = { add = List.add, prepend = List.prepend, encode = List.encode }
 
 		-- Adding an item of Pi's is the user taking it: it leaves Pi's place to be added as theirs.
 		local function claiming(fn)
@@ -273,63 +262,26 @@ if not S then
 			return out
 		end
 
-		-- With skipEmptySlotsInNumbering (if any Pi wants it), a number is the nth file, empty slots
-		-- not counted; the menu still opens the line under the cursor.
-		local function files(list)
-			local slots = {}
-			for i = 1, list._length do
-				if list.items[i] then
-					slots[#slots + 1] = i
-				end
+		-- With gapsBetweenGroups (if any Pi wants them), a blank line in the menu between groups:
+		-- drawn, not in the list, so that its numbers are those of the files.
+		local ns = vim.api.nvim_create_namespace("nvim_harpoon_gaps")
+		local function gaps(event)
+			if not any("gaps") or harpoon.ui.active_list ~= S.list then
+				return
 			end
-			return slots
-		end
-		local function skipping(list)
-			return list == S.list and not S.by_line and any("skip")
-		end
-		List.select = function(self, index, options)
-			if skipping(self) then
-				index = files(self)[index] or self._length + 1
-			end
-			return original.select(self, index, options)
-		end
-		UI.select_menu_item = function(...)
-			S.by_line = true
-			local ok, err = pcall(S.original_menu, ...)
-			S.by_line = false
-			if not ok then
-				error(err, 0)
-			end
-		end
-		-- And next and prev step from file to file, over empty slots.
-		local function stepping(fn, forward)
-			return function(self, opts)
-				if not skipping(self) then
-					return fn(self, opts)
-				end
-				local slots = files(self)
-				if #slots == 0 then
-					return
-				end
-				local wrap = opts and opts.ui_nav_wrap
-				local at
-				for k = forward and 1 or #slots, forward and #slots or 1, forward and 1 or -1 do
-					if forward and slots[k] > self._index or not forward and slots[k] < self._index then
-						at = k
-						break
+			local before
+			for i = 1, S.list._length do
+				local item = S.list.items[i]
+				if item then
+					local managed = S.managed[item.value]
+					local group = managed and managed.group or "user"
+					if before and group ~= before then
+						vim.api.nvim_buf_set_extmark(event.bufnr, ns, i - 1, 0, { virt_lines = { { { "" } } }, virt_lines_above = true })
 					end
+					before = group
 				end
-				if not at then
-					-- Past the end: round to the other, if wrapping; else stay at this one.
-					local first, last = forward and 1 or #slots, forward and #slots or 1
-					at = wrap and first or last
-				end
-				self._index = slots[at]
-				return original.select(self, self._index)
 			end
 		end
-		List.next = stepping(original.next, true)
-		List.prev = stepping(original.prev, false)
 
 		local schedule = function()
 			S.schedule()
@@ -339,6 +291,7 @@ if not S then
 			REMOVE = schedule,
 			REORDER = schedule,
 			LIST_CHANGE = schedule,
+			UI_CREATE = gaps,
 			REPLACE = function(event)
 				if event and event.list == S.list and event.item then
 					S.managed[event.item.value] = nil
@@ -366,7 +319,6 @@ if not S then
 		for name, fn in pairs(S.original) do
 			List[name] = fn
 		end
-		require("harpoon.ui").select_menu_item = S.original_menu
 		local listeners = S.harpoon._extensions.listeners
 		for i = #listeners, 1, -1 do
 			if listeners[i] == S.listener then
@@ -382,8 +334,8 @@ local auto = {}
 remote.nvim_harpoon = auto
 
 -- This Pi's files: `pinned` and `tracked`, lists of { path, time }, newest first; `limits`, how
--- many of each to show (false for all); `gaps`, whether to separate groups; `skip`, whether numbers
--- count files only. Whether harpoon is there to show them in; nil if not asked, as there
+-- many of each to show (false for all); `gaps`, whether to draw a gap between groups in the menu.
+-- Whether harpoon is there to show them in; nil if not asked, as there
 -- was nothing to show.
 function auto.set(state)
 	S.pis[channel] = {
@@ -394,7 +346,6 @@ function auto.set(state)
 		tracked = state.tracked,
 		limits = state.limits,
 		gaps = state.gaps,
-		skip = state.skip,
 	}
 	-- Nothing to show needs no harpoon: it is not loaded for it.
 	if not S.harpoon and #state.pinned == 0 and #state.tracked == 0 then

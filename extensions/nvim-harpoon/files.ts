@@ -9,7 +9,7 @@ export type Times = Record<string, number>;
 /** How many files of a group to show; false for no limit. */
 export type Limit = number | false;
 export type Settings = {
-  mode: Mode; trackedLimit: Limit; pinnedLimit: Limit; gapsBetweenGroups: boolean; skipEmptySlotsInNumbering: boolean;
+  mode: Mode; trackedLimit: Limit; pinnedLimit: Limit; gapsBetweenGroups: boolean;
 };
 /** A session's files, and the settings changed in it (the config's otherwise). */
 export type State = { settings: Partial<Settings>; reads: Times; writes: Times; pins: Times };

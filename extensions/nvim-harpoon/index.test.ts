@@ -875,3 +875,34 @@ test('a file removed in the menu as the last Pi goes never shows as its session 
   }
   await shows([value(mine)]);
 });
+
+test('a file removed in the menu as the last Pi goes stays out of its session, back in another mode or changing to one', { skip }, async () => {
+  const [mine, x, y] = [await file(), await file(), await file()];
+  const now = Date.now();
+  await add(mine);
+  // x written, then read: under all, tracked at its read. y only read.
+  const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), writes: { [x]: now - 2 }, reads: { [x]: now - 1, [y]: now - 3 } } }]);
+  await shows([value(mine), value(x), value(y)]);
+  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
+    vim.api.nvim_buf_set_lines(0, 1, 3, false, {})`);
+  await p.shutdown();
+  p.nvim.close();
+  running.delete(p);
+  await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
+  await lua(`require('harpoon').ui:toggle_quick_menu()`);
+  await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
+  const config = join(dir, 'agent', 'nvim-harpoon.json');
+  await writeFile(config, JSON.stringify({ mode: 'writes' }));
+  try {
+    // Back under writes: tracked at its write, which was not the time shown.
+    const back = await pi(p.branch);
+    await delay(150);
+    await shows([value(mine)]);
+    // Under reads: y, which writes did not show, as well.
+    await back.run('nvim-harpoon-mode', 'reads');
+    await delay(150);
+    await shows([value(mine)]);
+  } finally {
+    await rm(config, { force: true });
+  }
+});

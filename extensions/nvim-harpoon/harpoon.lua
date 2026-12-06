@@ -13,17 +13,17 @@ local KEY = "nvim_harpoon.v1"
 local S = package.loaded[KEY]
 
 if not S then
-	-- pis: by channel, { notify, pinned, tracked, limits, separators }, each entry { path, time }; a limit
-	-- false for none.
+	-- pis: by channel, { notify, pinned, tracked, limits, separators }, each entry { path, time,
+	-- stamps }, `stamps` all the times that Pi has for the file; a limit false for none.
 	-- managed: by value, what was last placed: { path, group, owners, time, times, line? }, `times`
-	-- the set of times its owners gave it.
+	-- the set of its owners' stamps for it.
 	-- users: the user's values when last laid out; nil until first, so that those there are no news.
 	-- dropped: by channel, then path, the newest time that Pi had given it when the user removed or
 	-- took it: its entries no newer stay out. Each Pi's own, as each has its own clock.
 	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
 	-- left: by path, { times, kind } of Pi's files the user removed or took with no Pi there to tell,
-	-- kept past this state for a Pi that comes with them again: by the very times they were given,
-	-- as clocks differ between Pis.
+	-- kept past this state for a Pi that comes with them again: by the very stamps they had, as
+	-- clocks differ between Pis.
 	S = { pis = {}, managed = {}, dropped = {}, jumped = {}, left = package.loaded[KEY .. ".left"] or {} }
 	package.loaded[KEY], package.loaded[KEY .. ".left"] = S, S.left
 
@@ -126,7 +126,9 @@ if not S then
 						found.time, found.line = entry.time, entry.line
 					end
 					found.owners[#found.owners + 1] = channel
-					found.times[entry.time] = true
+					for _, time in ipairs(entry.stamps or { entry.time }) do
+						found.times[time] = true
+					end
 				end
 			end
 		end
@@ -186,22 +188,25 @@ if not S then
 
 	-- What the user did to Pi's files with no Pi there, as `channel` gives them now: if it gives one
 	-- at a time it was given then (its session, back), it is told, and the file stays out, all it
-	-- gave of it being from before.
+	-- gave of it being from before. Each send, as a mode may show a file the last did not.
 	function S.recall(channel)
 		local pi, said = S.pis[channel], { removed = {}, taken = {} }
+		local dropped = S.dropped[channel] or {}
 		for path, left in pairs(S.left) do
 			local latest, back
 			for _, kind in ipairs({ "pinned", "tracked" }) do
 				for _, entry in ipairs(pi[kind]) do
 					if identity(entry.path) == path then
 						latest = math.max(latest or entry.time, entry.time)
-						back = back or left.times[entry.time]
+						for _, time in ipairs(entry.stamps or { entry.time }) do
+							back = back or left.times[time]
+						end
 					end
 				end
 			end
-			if back then
-				S.dropped[channel] = S.dropped[channel] or {}
-				S.dropped[channel][path] = latest
+			if back and not (dropped[path] and latest <= dropped[path]) then
+				dropped[path] = latest
+				S.dropped[channel] = dropped
 				table.insert(said[left.kind], path)
 			end
 		end
@@ -471,7 +476,6 @@ remote.nvim_harpoon = auto
 -- Whether harpoon is there to show them in; nil if not asked, as there
 -- was nothing to show.
 function auto.set(state)
-	local first = not S.pis[channel]
 	S.pis[channel] = {
 		notify = function(...)
 			remote.notify(...)
@@ -481,9 +485,7 @@ function auto.set(state)
 		limits = state.limits,
 		separators = state.separators,
 	}
-	if first then
-		S.recall(channel)
-	end
+	S.recall(channel)
 	-- Nothing to show needs no harpoon: it is not loaded for it.
 	if not S.harpoon and #state.pinned == 0 and #state.tracked == 0 then
 		return vim.NIL

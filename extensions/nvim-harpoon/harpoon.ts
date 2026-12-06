@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import {
-  KEEP, MODES, after, byRecency, empty, forget, isFile, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
+  KEEP, MODES, after, byRecency, empty, forget, isFile, paths, pin, pinned, stamps, touch, tracked, type Limit, type Mode, type Settings, type State,
 } from './files.ts';
 
 const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
@@ -192,8 +192,10 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       if (!remote) return undefined;
       if (prune()) unsaved = true;
       const now = current();
+      // Each with all its times, by which the editor knows this session again, whatever the mode.
+      const all = <T extends { path: string }>(entries: T[]) => entries.map(entry => ({ ...entry, stamps: stamps(state, entry.path) }));
       const given = {
-        pinned: pinned(state), tracked: tracked(state, now.mode).slice(0, KEEP),
+        pinned: all(pinned(state)), tracked: all(tracked(state, now.mode).slice(0, KEEP)),
         limits: { tracked: now.trackedLimit, pinned: now.pinnedLimit },
         separators: now.separatorsBetweenGroups,
       };

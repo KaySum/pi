@@ -61,6 +61,8 @@ export const pinned = (state: State): Entry[] =>
 
 const sets = (state: State) => [state.reads, state.writes, state.pins];
 export const paths = (state: State) => new Set(sets(state).flatMap(Object.keys));
+/** Every time `path` was touched or pinned: which one it is shown by depends on the mode. */
+export const stamps = (state: State, path: string) => sets(state).flatMap(times => path in times ? [times[path]] : []);
 
 export function forget(state: State, gone: Iterable<string>) {
   for (const path of gone) {

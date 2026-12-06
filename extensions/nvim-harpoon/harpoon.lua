@@ -132,27 +132,9 @@ if not S then
 		return out
 	end
 
-	function S.reconcile()
-		S.scheduled = false
-		if not S.harpoon or menu_open() then
-			-- The menu's edits arrive with its save; its closing brings this back.
-			return
-		end
-		if next(S.pis) == nil then
-			-- The last Pi went while the menu was open: gone now, its items known by what they are.
-			S.unpatch()
-			return
-		end
-		local list = S.harpoon:list()
-		if list ~= S.list then
-			-- Another list (the user changed directory): Pi's items leave the old one, unannounced.
-			if S.list then
-				strip(S.list)
-			end
-			S.list, S.managed, S.users = list, {}, nil
-		end
-
-		-- What the user did since the last layout: removed items, or added (taken) ones.
+	-- What the user did to `list` since its last layout: removed items, or added (taken) ones.
+	-- Each Pi is told, and none gives them again till it touches them anew.
+	local function noticed(list)
 		local present = {}
 		for i = 1, list._length do
 			local item = list.items[i]
@@ -167,16 +149,10 @@ if not S then
 			end
 		end
 		local slots, n = user_slots(list)
-		-- The user's items, by value as they spelled it, and by the file it is.
-		local users, owned = {}, {}
 		for i = 1, n do
 			local item = slots[i]
-			if item then
-				users[item.value] = true
-				owned[absolute(list, item.value)] = true
-				if S.users and not S.users[item.value] then
-					taken[#taken + 1] = absolute(list, item.value)
-				end
+			if item and S.users and not S.users[item.value] then
+				taken[#taken + 1] = absolute(list, item.value)
 			end
 		end
 		for value in pairs(S.users or {}) do
@@ -184,15 +160,51 @@ if not S then
 				removed[#removed + 1] = absolute(list, value)
 			end
 		end
-		if #removed > 0 or #taken > 0 then
-			for _, path in ipairs(removed) do
-				drop(path)
+		if #removed == 0 and #taken == 0 then
+			return
+		end
+		for _, path in ipairs(removed) do
+			drop(path)
+		end
+		for _, path in ipairs(taken) do
+			drop(path)
+		end
+		for _, pi in pairs(S.pis) do
+			pcall(pi.notify, "nvim-harpoon:changed", { removed = removed, taken = taken })
+		end
+	end
+
+	function S.reconcile()
+		S.scheduled = false
+		if not S.harpoon or menu_open() then
+			-- The menu's edits arrive with its save; its closing brings this back.
+			return
+		end
+		if next(S.pis) == nil then
+			-- The last Pi went while the menu was open: gone now, its items known by what they are.
+			S.unpatch()
+			return
+		end
+		local list = S.harpoon:list()
+		if list ~= S.list then
+			-- Another list (the user changed directory): Pi's items leave the old one, unannounced,
+			-- once what the user did to it (in a menu closed here, say) is seen.
+			if S.list then
+				noticed(S.list)
+				strip(S.list)
 			end
-			for _, path in ipairs(taken) do
-				drop(path)
-			end
-			for _, pi in pairs(S.pis) do
-				pcall(pi.notify, "nvim-harpoon:changed", { removed = removed, taken = taken })
+			S.list, S.managed, S.users = list, {}, nil
+		end
+		noticed(list)
+
+		local slots, n = user_slots(list)
+		-- The user's items, by value as they spelled it, and by the file it is.
+		local users, owned = {}, {}
+		for i = 1, n do
+			local item = slots[i]
+			if item then
+				users[item.value] = true
+				owned[absolute(list, item.value)] = true
 			end
 		end
 

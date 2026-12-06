@@ -703,3 +703,25 @@ test('with the menu of another directory\'s list open, a user\'s file in this on
     await cd(work);
   }
 });
+
+test('rows of Pi\'s deleted in the menu stay out, and Pi is told, though the menu closes in another directory', { skip }, async () => {
+  const [mine, pinned, tracked] = [await file(), await file(), await file()];
+  await mkdir(join(work, 'elsewhere'), { recursive: true });
+  await add(mine);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [pinned] });
+  await p.result('read', { path: tracked });
+  await shows([value(mine), value(pinned), value(tracked)]);
+  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
+    vim.api.nvim_buf_set_lines(0, 1, -1, false, {})
+    vim.api.nvim_set_current_dir(...)
+    h.ui:toggle_quick_menu()`, join(work, 'elsewhere'));
+  try {
+    assert.match(await eventually(() => p.told()), new RegExp(`removed .*${value(pinned)}`));
+    assert.match(await p.harpoon({ action: 'list' }), /Pinned now: none/);
+  } finally {
+    await lua(`vim.api.nvim_set_current_dir(...)`, work);
+  }
+  await p.fire('before_agent_start');
+  await shows([value(mine)]);
+});

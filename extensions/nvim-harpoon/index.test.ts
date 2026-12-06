@@ -639,3 +639,20 @@ test('a file the user has, however spelled, is theirs: Pi\'s copy of it neither 
     assert.equal(await lua(`vim.cmd.enew(); require('harpoon'):list():select(1); return vim.fn.line('.')`), 1);
   }
 });
+
+test('a $NAME in a file\'s name is part of it, the environment having that variable or not', { skip }, async () => {
+  const [literal, expanded] = [await file('$NVIM_HARPOON_TEST.ts'), await file('expanded.ts')];
+  await writeFile(literal, 'literal\none\ntwo\n');
+  await writeFile(expanded, 'decoy\none\ntwo\n');
+  await lua(`vim.env.NVIM_HARPOON_TEST = 'expanded'`);
+  after(() => lua(`vim.env.NVIM_HARPOON_TEST = nil`));
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [{ file: literal, line: 2 }, expanded] });
+  await shows([value(literal), value(expanded)]);
+  assert.deepEqual(await lua(`vim.cmd.enew(); require('harpoon'):list():select(1)
+    return { vim.api.nvim_get_current_line(), vim.fn.line('.') }`), ['one', 2]);
+  // Removing it, Pi is told of that file.
+  await remove(literal);
+  await shows([value(expanded)]);
+  assert.match(await eventually(() => p.told()), new RegExp(`removed \\$NVIM_HARPOON_TEST\\.ts from`));
+});

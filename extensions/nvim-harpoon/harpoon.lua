@@ -29,6 +29,12 @@ if not S then
 	end
 	S.menu_open = menu_open
 
+	-- A file's path, normalized (`.` and `..` resolved) as the file it is: `$NAME` in it is part of
+	-- its name, not the environment's.
+	local function identity(path)
+		return vim.fs.normalize(path, { expand_env = false })
+	end
+
 	-- Drop `path` from what each Pi had given until now, by that Pi's own clock: its stamps may run
 	-- ahead of this one and of other Pis'.
 	local function drop(path)
@@ -36,7 +42,7 @@ if not S then
 			local latest
 			for _, kind in ipairs({ "pinned", "tracked" }) do
 				for _, entry in ipairs(pi[kind]) do
-					if vim.fs.normalize(entry.path) == path then
+					if identity(entry.path) == path then
 						latest = math.max(latest or entry.time, entry.time)
 					end
 				end
@@ -76,7 +82,7 @@ if not S then
 
 	-- A file's identity, however spelled (`./a`, `b/../a`, absolute): its normalized absolute path.
 	local function absolute(list, value)
-		return vim.fs.normalize(value:sub(1, 1) == "/" and value or list.config.get_root_dir() .. "/" .. value)
+		return identity(value:sub(1, 1) == "/" and value or list.config.get_root_dir() .. "/" .. value)
 	end
 	S.absolute = absolute
 
@@ -98,7 +104,7 @@ if not S then
 		local by = {}
 		for channel, pi in pairs(S.pis) do
 			for _, entry in ipairs(pi[kind]) do
-				local id = vim.fs.normalize(entry.path)
+				local id = identity(entry.path)
 				local dropped = (S.dropped[channel] or {})[id]
 				if not (dropped and entry.time <= dropped) and take(pi, entry, id) then
 					local found = by[id]
@@ -320,7 +326,7 @@ if not S then
 			if not (S.list and event and event.buffer) then
 				return
 			end
-			local id, pin = vim.fs.normalize(vim.api.nvim_buf_get_name(event.buffer)), nil
+			local id, pin = identity(vim.api.nvim_buf_get_name(event.buffer)), nil
 			for _, managed in pairs(S.managed) do
 				if managed.path == id then
 					pin = managed

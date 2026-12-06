@@ -300,7 +300,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     promptSnippet: "Pin files to the user's harpoon list in Neovim, for them to jump to",
     description: "Pin files to the harpoon list of the Neovim Pi runs beside, for the user to jump to: below the user's own items, above the files Pi tracks on its own (those it reads or writes, as the user chose). pin adds files, the newest pinned first; unpin removes them; list says what is pinned. A file already in the user's own part of the list is theirs, not pinned.",
     promptGuidelines: [
-      "Use nvim_harpoon to pin the few files the user will want at hand: those central to what they asked about, or where they will work next. Files Pi reads or writes are tracked on their own; do not pin them for that. A message that pins changed reports what the user did in the editor: do not pin a file they removed again unless asked.",
+      "When the user asks where something is, pin the file with nvim_harpoon. Do not pin a file the user removed again unless asked.",
     ],
     executionMode: 'sequential',
     parameters,

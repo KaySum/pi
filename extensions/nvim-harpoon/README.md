@@ -74,6 +74,8 @@ one to attach.
 | `unpin` | Unpins `files`; tracked ones stay tracked. |
 | `list` | Says what is pinned. |
 
+Pi pins a file when you ask where something is.
+
 ## Development
 
 ```sh

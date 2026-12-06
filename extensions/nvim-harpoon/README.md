@@ -28,11 +28,13 @@ pins it anew). Pi is told, once before it next thinks, when you remove or take a
 not one it tracked.
 
 Pi's items are never saved to harpoon's data file, and go when Pi detaches (with harpoon's menu
-open, once it closes: what you did in it stays yours, and a Pi that comes back with those files
-is told of it). They belong to the session: saved in it
-and restored with it, so switching sessions switches them. With several Pis attached to one
-Neovim, each has its own files, in the same groups: every Pi's pins together, then every Pi's
-tracked files.
+open, once it closes: what you did in it stays yours). They belong to the session: saved in it and
+restored with it, so switching sessions switches them. With several Pis attached to one Neovim, each
+has its own files, in the same groups: every Pi's pins together, then every Pi's tracked files.
+
+Neovim does nothing for Pi while no Pi is attached: harpoon is as it was, and nothing is kept for a
+Pi to come. So Pi never learns what you do to its files then, such as removing one in a menu that
+closes after the last Pi has left: its session brings them back when it attaches again.
 
 Files deleted or moved go from the list: a moved file is not followed to its new name.
 

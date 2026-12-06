@@ -89,6 +89,12 @@ afterEach(async () => {
   running.clear();
   // Detached: the list is the user's alone again; then emptied for the next test.
   await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
+  // Nothing kept for a Pi to come.
+  assert.deepEqual(await lua(`local kept = {}
+    for name in pairs(package.loaded) do
+      if name:find('^nvim_harpoon') then table.insert(kept, name) end
+    end
+    return kept`), []);
   // And harpoon as it was: none of its functions still wrapped.
   assert.deepEqual(await lua(`local List, UI = require('harpoon.list'), require('harpoon.ui')
     local wrapped = {}
@@ -754,48 +760,6 @@ test('after a change of directory, what the user did to the old list is of its o
   }
 });
 
-test('a pin removed in the menu as the last Pi goes stays out, and Pi is told, coming back from its session at once', { skip }, async () => {
-  const [mine, x, y] = [await file(), await file(), await file()];
-  await add(mine);
-  const p = await pi();
-  await p.harpoon({ action: 'pin', files: [y] });
-  await p.harpoon({ action: 'pin', files: [x] });
-  await p.fire('agent_end');
-  await shows([value(mine), value(x), value(y)]);
-  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
-    vim.api.nvim_buf_set_lines(0, 1, 2, false, {})`);
-  await p.shutdown();
-  p.nvim.close();
-  running.delete(p);
-  await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
-  const back = await pi(p.branch);
-  await lua(`require('harpoon').ui:toggle_quick_menu()`);
-  assert.match(await eventually(() => back.told()), new RegExp(`removed ${value(x)}`));
-  assert.match(await back.harpoon({ action: 'list' }), new RegExp(`Pinned now: ${value(y)}$`, 'm'));
-  await shows([value(mine), value(y)]);
-});
-
-test('a pin taken in the menu as the last Pi goes is no longer Pi\'s, and Pi is told, coming back from its session', { skip }, async () => {
-  const [mine, x] = [await file(), await file()];
-  await add(mine);
-  const p = await pi();
-  await p.harpoon({ action: 'pin', files: [x] });
-  await p.fire('agent_end');
-  await shows([value(mine), value(x)]);
-  // Pi's row replaced by the user's own, the same file spelled another way.
-  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
-    vim.api.nvim_buf_set_lines(0, 1, 2, false, { './' .. ... })`, value(x));
-  await p.shutdown();
-  p.nvim.close();
-  running.delete(p);
-  await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
-  await lua(`require('harpoon').ui:toggle_quick_menu()`);
-  const back = await pi(p.branch);
-  assert.match(await eventually(() => back.told()), new RegExp(`added ${value(x)} to their own part`));
-  assert.match(await back.harpoon({ action: 'list' }), /Pinned now: none$/m);
-  await shows([value(mine), `./${value(x)}`]);
-});
-
 test('a pin replaced in the menu by the user\'s own spelling of it is said to be taken, not removed', { skip }, async () => {
   const [mine, x] = [await file(), await file()];
   await add(mine);
@@ -811,98 +775,25 @@ test('a pin replaced in the menu by the user\'s own spelling of it is said to be
   await shows([value(mine), `./${value(x)}`]);
 });
 
-test('a pin removed in the menu as the last Pi goes stays out for its session only, whatever the clocks', { skip }, async () => {
-  const [mine, x] = [await file(), await file()];
-  const session = (time: number): Entry[] => [{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [x]: time } } }];
-  await add(mine);
-  // A session whose clock ran an hour ahead.
-  const p = await pi(session(Date.now() + 3_600_000));
-  await shows([value(mine), value(x)]);
-  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
-    vim.api.nvim_buf_set_lines(0, 1, 2, false, {})`);
-  await p.shutdown();
-  p.nvim.close();
-  running.delete(p);
-  await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
-  await lua(`require('harpoon').ui:toggle_quick_menu()`);
-  await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
-  // Another session, its pin since by an ordinary clock: shown, and told nothing.
-  const other = await pi(session(Date.now()));
-  await shows([value(mine), value(x)]);
-  assert.equal(await other.told(), undefined);
-  await other.shutdown();
-  other.nvim.close();
-  running.delete(other);
-  await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
-  // The removing session back: told, and out.
-  const back = await pi(p.branch);
-  assert.match(await eventually(() => back.told()), new RegExp(`removed ${value(x)}`));
-  await shows([value(mine)]);
-});
-
-test('a file removed in the menu as the last Pi goes never shows as its session comes back, read since its pin or not', { skip }, async () => {
-  const [mine, x] = [await file(), await file()];
-  const now = Date.now();
-  await add(mine);
-  // Pinned, then read: shown as pinned, its read the newer.
-  const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [x]: now - 2 }, reads: { [x]: now - 1 } } }]);
-  await shows([value(mine), value(x)]);
-  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
-    vim.api.nvim_buf_set_lines(0, 1, 2, false, {})`);
-  await p.shutdown();
-  p.nvim.close();
-  running.delete(p);
-  await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
-  await lua(`require('harpoon').ui:toggle_quick_menu()`);
-  await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
-  // Every layout watched from here, for whether it ever holds x.
-  await lua(`local x = ...
-    _G.seen = false
-    _G.watch = vim.uv.new_timer()
-    _G.watch:start(0, 1, vim.schedule_wrap(function()
-      local l = require('harpoon'):list()
-      for i = 1, l._length do
-        if l.items[i] and l.items[i].value == x then _G.seen = true end
-      end
-    end))`, value(x));
-  try {
-    const back = await pi(p.branch);
-    assert.match(await eventually(() => back.told()), new RegExp(`removed ${value(x)}`));
-    await delay(200);
-    assert.equal(await lua(`return _G.seen`), false);
-  } finally {
-    await lua(`_G.watch:stop(); _G.watch:close(); _G.watch, _G.seen = nil, nil`);
-  }
-  await shows([value(mine)]);
-});
-
-test('a file removed in the menu as the last Pi goes stays out of its session, back in another mode or changing to one', { skip }, async () => {
+test('with no Pi attached, Neovim keeps nothing for Pi: a removal in a menu closing then is not known to its session, back', { skip }, async () => {
   const [mine, x, y] = [await file(), await file(), await file()];
-  const now = Date.now();
   await add(mine);
-  // x written, then read: under all, tracked at its read. y only read.
-  const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), writes: { [x]: now - 2 }, reads: { [x]: now - 1, [y]: now - 3 } } }]);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [y] });
+  await p.harpoon({ action: 'pin', files: [x] });
+  await p.fire('agent_end');
   await shows([value(mine), value(x), value(y)]);
   await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
-    vim.api.nvim_buf_set_lines(0, 1, 3, false, {})`);
+    vim.api.nvim_buf_set_lines(0, 1, 2, false, {})`);
   await p.shutdown();
   p.nvim.close();
   running.delete(p);
   await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
   await lua(`require('harpoon').ui:toggle_quick_menu()`);
   await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
-  const config = join(dir, 'agent', 'nvim-harpoon.json');
-  await writeFile(config, JSON.stringify({ mode: 'writes' }));
-  try {
-    // Back under writes: tracked at its write, which was not the time shown.
-    const back = await pi(p.branch);
-    await delay(150);
-    await shows([value(mine)]);
-    // Under reads: y, which writes did not show, as well.
-    await back.run('nvim-harpoon-mode', 'reads');
-    await delay(150);
-    await shows([value(mine)]);
-  } finally {
-    await rm(config, { force: true });
-  }
+  await shows([value(mine)]);
+  // Its session back: as it was saved, x too, and told nothing.
+  const back = await pi(p.branch);
+  await shows([value(mine), value(x), value(y)]);
+  assert.equal(await back.told(), undefined);
 });

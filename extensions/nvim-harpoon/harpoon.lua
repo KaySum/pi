@@ -13,7 +13,8 @@ local KEY = "nvim_harpoon.v1"
 local S = package.loaded[KEY]
 
 if not S then
-	-- pis: by channel, { notify, pinned, tracked, limit }, each entry { path, time }.
+	-- pis: by channel, { notify, pinned, tracked, limits, gaps }, each entry { path, time }; a limit
+	-- false for none.
 	-- managed: by value, what was last placed: { path, group, owners }.
 	-- users: the user's values when last laid out; nil until first, so that those there are no news.
 	-- dropped: by path, when the user last removed or took it: entries touched before stay out.
@@ -150,21 +151,27 @@ if not S then
 			end
 		end
 
-		local pinned = merged(list, "pinned", function(_, _, value)
-			return not users[value]
+		-- Each Pi's own limits, on what it would add.
+		local function limited(kind, skip)
+			local counts = {}
+			return merged(list, kind, function(pi, _, value)
+				local limit, count = pi.limits[kind], counts[pi] or 0
+				if skip(value) or (limit and count >= limit) then
+					return false
+				end
+				counts[pi] = count + 1
+				return true
+			end)
+		end
+		local pinned = limited("pinned", function(value)
+			return users[value]
 		end)
 		local is_pinned = {}
 		for _, entry in ipairs(pinned) do
 			is_pinned[entry.value] = true
 		end
-		-- Each Pi's own limit, on what it would add.
-		local counts = {}
-		local tracked = merged(list, "tracked", function(pi, _, value)
-			if users[value] or is_pinned[value] or (counts[pi] or 0) >= pi.limit then
-				return false
-			end
-			counts[pi] = (counts[pi] or 0) + 1
-			return true
+		local tracked = limited("tracked", function(value)
+			return users[value] or is_pinned[value]
 		end)
 
 		local existing = {}
@@ -303,8 +310,8 @@ local channel = remote.channel
 local auto = {}
 remote.nvim_harpoon = auto
 
--- This Pi's files: `pinned` and `tracked`, lists of { path, time }, newest first; and how many of
--- those tracked to show. Whether harpoon is there to show them in; nil if not asked, as there
+-- This Pi's files: `pinned` and `tracked`, lists of { path, time }, newest first; `limits`, how
+-- many of each to show (false for all); `gaps`, whether to separate groups. Whether harpoon is there to show them in; nil if not asked, as there
 -- was nothing to show.
 function auto.set(state)
 	S.pis[channel] = {
@@ -313,7 +320,7 @@ function auto.set(state)
 		end,
 		pinned = state.pinned,
 		tracked = state.tracked,
-		limit = state.limit,
+		limits = state.limits,
 		gaps = state.gaps,
 	}
 	-- Nothing to show needs no harpoon: it is not loaded for it.

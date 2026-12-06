@@ -6,8 +6,10 @@ export const MODES = ['off', 'writes', 'reads', 'all'] as const;
 export type Mode = typeof MODES[number];
 /** When each file was last touched, by absolute path, in ms. */
 export type Times = Record<string, number>;
-/** A session's files; `mode` and `limit` only once changed in it, the config's otherwise. */
-export type State = { mode?: Mode; limit?: number; reads: Times; writes: Times; pins: Times };
+/** How many files of a group to show; false for no limit. */
+export type Limit = number | false;
+/** A session's files; `mode` and the limits only once changed in it, the config's otherwise. */
+export type State = { mode?: Mode; trackedLimit?: Limit; pinnedLimit?: Limit; reads: Times; writes: Times; pins: Times };
 export type Entry = { path: string; time: number };
 type Id = { dev: number; ino: number };
 

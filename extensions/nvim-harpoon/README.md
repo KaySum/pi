@@ -10,8 +10,8 @@ harpoon2 in that Neovim (loaded for it if lazy) and no install. It changes nothi
 Three groups, top to bottom:
 
 1. **Yours**: what you add, in your order, holes and all. Pi never moves or removes them.
-2. **Pinned**: files Pi pins with its tool, newest first.
-3. **Tracked**: files Pi touched on its own, newest first, up to the limit.
+2. **Pinned**: files Pi pins with its tool, newest first, up to the pinned limit (none by default).
+3. **Tracked**: files Pi touched on its own, newest first, up to the tracked limit (10 by default).
 
 With `"gapsBetweenGroups": true` in the [config](#config), an empty slot separates groups that
 have files, never at the top or bottom of the list; it is not saved, and the next file you add
@@ -51,20 +51,21 @@ counts once, at its latest touch.
 `~/.pi/agent/nvim-harpoon.json`, read as each session starts; all optional:
 
 ```json
-{ "mode": "all", "limit": 10, "gapsBetweenGroups": false }
+{ "mode": "all", "trackedLimit": 10, "pinnedLimit": false, "gapsBetweenGroups": false }
 ```
 
-`limit` is how many tracked files to show, 0-100; `gapsBetweenGroups`, whether an empty slot
-separates the groups. Changes by the commands below are for the session and override `mode`
-and `limit`.
+`trackedLimit` and `pinnedLimit` are how many tracked and pinned files to show, 0-100, or `false`
+for all of them. Files over a limit are kept, not shown: a lower one hides the oldest, a higher
+one brings them back. `gapsBetweenGroups` is whether an empty slot separates the groups. Changes
+by the commands below are for the session and override `mode` and the limits.
 
 ## Commands
 
 | In Pi | In Neovim | Does |
 | --- | --- | --- |
-| `/nvim-harpoon` | `:PiHarpoon` | Debug: mode, limit, config, the list by group and whose, every file with its time. |
+| `/nvim-harpoon` | `:PiHarpoon` | Debug: mode, limits, config, the list by group and whose, every file with its time. |
 | `/nvim-harpoon-mode [mode]` | `:PiHarpoonMode [mode]` | Sets the mode, or says it. |
-| `/nvim-harpoon-limit [n]` | `:PiHarpoonLimit [n]` | Sets the limit, or says it. |
+| `/nvim-harpoon-limit [tracked\|pinned] [n\|off]` | `:PiHarpoonLimit [...]` | Sets a limit (`off` for none), or says both. |
 | `/nvim-harpoon-clear [tracked\|pinned\|all]` | `:PiHarpoonClear [...]` | Clears Pi's files (all, by default); Pi is told of pins cleared. |
 
 The Neovim commands are added as Pi attaches and go with it; with several Pis, they reach the last

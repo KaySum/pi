@@ -243,16 +243,35 @@ test('files moved by a command keep their place under their new name; those dele
   await shows(['d.ts', 'lib/a.ts']);
 });
 
-test('the limit, by config and by command', { skip }, async () => {
-  await writeFile(join(dir, 'agent', 'nvim-harpoon.json'), JSON.stringify({ limit: 2 }));
-  after(() => rm(join(dir, 'agent', 'nvim-harpoon.json'), { force: true }));
-  const [a, b, c] = [await file(), await file(), await file()];
+test('the limits, tracked and pinned, by config and by command, or none', { skip }, async () => {
+  const [a, b, c, d, e, f] = [await file(), await file(), await file(), await file(), await file(), await file()];
+  // By default, 10 tracked and every pin.
   const p = await pi();
   for (const path of [a, b, c]) await p.result('write', { path });
-  await shows([value(c), value(b)]);
-  assert.equal(await p.run('nvim-harpoon-limit', '1'), 'Limit: 1 tracked files');
-  await shows([value(c)]);
-  assert.match(await p.run('nvim-harpoon-limit', 'lots'), /Usage/);
+  await p.harpoon({ action: 'pin', files: [value(d), value(e), value(f)] });
+  await shows([value(d), value(e), value(f), value(c), value(b), value(a)]);
+  assert.equal(await p.run('nvim-harpoon-limit'), 'Limits: tracked 10, pinned off');
+  assert.equal(await p.run('nvim-harpoon-limit', 'tracked 1'), 'Limit: tracked 1');
+  assert.equal(await p.run('nvim-harpoon-limit', 'pinned 2'), 'Limit: pinned 2');
+  await shows([value(d), value(e), value(c)]);
+  // Off: no limit.
+  assert.equal(await p.run('nvim-harpoon-limit', 'tracked off'), 'Limit: tracked off');
+  await shows([value(d), value(e), value(c), value(b), value(a)]);
+  for (const wrong of ['1', 'lots 2', 'tracked lots', 'pinned -1', 'tracked 1 2']) {
+    assert.match(await p.run('nvim-harpoon-limit', wrong), /Usage/);
+  }
+  await p.shutdown();
+  p.nvim.close();
+  running.delete(p);
+  await shows([]);
+
+  await writeFile(join(dir, 'agent', 'nvim-harpoon.json'), JSON.stringify({ trackedLimit: false, pinnedLimit: 1 }));
+  after(() => rm(join(dir, 'agent', 'nvim-harpoon.json'), { force: true }));
+  const again = await pi();
+  for (const path of [a, b, c]) await again.result('write', { path });
+  await again.harpoon({ action: 'pin', files: [value(d), value(e)] });
+  await shows([value(d), value(c), value(b), value(a)]);
+  assert.equal(await again.run('nvim-harpoon-limit'), 'Limits: tracked off, pinned 1');
 });
 
 test('with gaps, by config, a hole between groups that have files: filled by the user\'s next, never saved', { skip }, async () => {
@@ -314,9 +333,9 @@ test('the commands in Neovim reach Pi', { skip }, async () => {
   await p.result('write', { path: b });
   await shows([value(b), value(a)]);
   await eventually(async () => (await lua(`return vim.fn.exists(':PiHarpoonLimit')`)) === 2);
-  await lua(`vim.cmd('PiHarpoonLimit 1')`);
+  await lua(`vim.cmd('PiHarpoonLimit tracked 1')`);
   await shows([value(b)]);
   await lua(`vim.cmd('PiHarpoonClear tracked')`);
   await shows([]);
-  assert.match(await p.run('nvim-harpoon-limit'), /Limit: 1/);
+  assert.match(await p.run('nvim-harpoon-limit'), /tracked 1/);
 });

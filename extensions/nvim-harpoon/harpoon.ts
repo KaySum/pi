@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import {
-  MODES, byRecency, empty, fileId, forget, moves, paths, rename, touch, tracked, type Mode, type State,
+  MODES, byRecency, empty, fileId, forget, moves, paths, rename, touch, tracked, type Limit, type Mode, type State,
 } from './files.ts';
 
 const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
@@ -13,9 +13,10 @@ const call = module('nvim_harpoon', MODULE);
 // Of the session's entries, those with its state; of the agent's messages, those telling it of its pins.
 const TYPE = 'nvim-harpoon';
 const GROUPS = ['tracked', 'pinned', 'all'] as const;
+const LIMITS = ['tracked', 'pinned'] as const;
 const MAX_LIMIT = 100;
-// Pi's tracked files sent to the editor: more than any limit, so that one Pi's files the user has
-// leave others to show.
+// Pi's files of a group sent to the editor, with no limit too: so many that one Pi's files the
+// user has leave others to show.
 const SENT = 200;
 
 // :PiHarpoon and its siblings in Neovim, their arguments sent to Pi; gone with the attachment,
@@ -35,7 +36,10 @@ vim.api.nvim_create_user_command('PiHarpoonMode', own.PiHarpoonMode, {
   nargs = '?', desc = "Which files Pi tracks in your harpoon list: off, writes, reads or all (both)", complete = words(${JSON.stringify(MODES).replace('[', '{').replace(']', '}')}),
 })
 vim.api.nvim_create_user_command('PiHarpoonLimit', own.PiHarpoonLimit, {
-  nargs = '?', desc = "How many files Pi tracks in your harpoon list",
+  nargs = '*', desc = "How many of Pi's tracked or pinned files your harpoon list shows: tracked|pinned <n>|off",
+  complete = function(_, line)
+    return #vim.split(line, '%s+') > 2 and { 'off' } or { 'tracked', 'pinned' }
+  end,
 })
 remote.on_detach(function()
   local commands = vim.api.nvim_get_commands({})
@@ -46,7 +50,7 @@ remote.on_detach(function()
   end
 end)`;
 
-type Config = { mode: Mode; limit: number; gapsBetweenGroups: boolean };
+type Config = { mode: Mode; trackedLimit: Limit; pinnedLimit: Limit; gapsBetweenGroups: boolean };
 type Slot = { value: string; path: string; group: 'user' | 'pinned' | 'tracked' | 'hole'; mine: boolean };
 type Layout = { slots: Slot[]; pis: number; menu: boolean };
 
@@ -59,18 +63,23 @@ function agentDir() {
 export const configPath = () => join(agentDir(), 'nvim-harpoon.json');
 
 const isMode = (value: unknown): value is Mode => MODES.includes(value as Mode);
-const isLimit = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_LIMIT;
+const isLimit = (value: unknown): value is Limit => value === false
+  || (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_LIMIT);
+const said = (limit: Limit) => limit === false ? 'off' : String(limit);
 
 /** The defaults in nvim-harpoon.json, and what is wrong with it, if anything. */
 export function readConfig(): { config: Config; problem?: string } {
-  const config: Config = { mode: 'all', limit: 10, gapsBetweenGroups: false };
+  const config: Config = { mode: 'all', trackedLimit: 10, pinnedLimit: false, gapsBetweenGroups: false };
   let text;
   try { text = readFileSync(configPath(), 'utf8'); } catch { return { config }; }
   try {
-    const { mode = config.mode, limit = config.limit, gapsBetweenGroups = config.gapsBetweenGroups } = JSON.parse(text);
-    if (isMode(mode) && isLimit(limit) && typeof gapsBetweenGroups === 'boolean') return { config: { mode, limit, gapsBetweenGroups } };
+    const read = { ...config, ...JSON.parse(text) };
+    if (isMode(read.mode) && isLimit(read.trackedLimit) && isLimit(read.pinnedLimit) && typeof read.gapsBetweenGroups === 'boolean') {
+      const { mode, trackedLimit, pinnedLimit, gapsBetweenGroups } = read;
+      return { config: { mode, trackedLimit, pinnedLimit, gapsBetweenGroups } };
+    }
   } catch {}
-  return { config, problem: `${configPath()} must be JSON like { "mode": "all", "limit": 10, "gapsBetweenGroups": false }: mode one of ${MODES.join(', ')}, limit 0-${MAX_LIMIT}, gapsBetweenGroups true or false` };
+  return { config, problem: `${configPath()} must be JSON like ${JSON.stringify(config)}: mode one of ${MODES.join(', ')}; limits 0-${MAX_LIMIT}, or false for none; gapsBetweenGroups true or false` };
 }
 
 /** A state saved in a session, if it is one. */
@@ -82,7 +91,8 @@ function restored(data: unknown): State | undefined {
   return {
     reads: { ...saved.reads }, writes: { ...saved.writes }, pins: { ...saved.pins },
     ...isMode(saved.mode) && { mode: saved.mode },
-    ...isLimit(saved.limit) && { limit: saved.limit },
+    ...isLimit(saved.trackedLimit) && { trackedLimit: saved.trackedLimit },
+    ...isLimit(saved.pinnedLimit) && { pinnedLimit: saved.pinnedLimit },
   };
 }
 
@@ -102,7 +112,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   let failure: string | undefined;
   const cwd = useCwd(pi);
   const mode = () => state.mode ?? config.mode;
-  const limit = () => state.limit ?? config.limit;
+  const limits = () => ({ tracked: state.trackedLimit ?? config.trackedLimit, pinned: state.pinnedLimit ?? config.pinnedLimit });
   const file = (path: string) => relative(cwd(), path).startsWith('..') ? path : relative(cwd(), path);
   const files = (list: string[]) => list.map(file).join(', ');
 
@@ -153,7 +163,10 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       const remote = nvim();
       if (!remote) return;
       if (prune()) unsaved = true;
-      const given = { pinned: byRecency(state.pins), tracked: tracked(state, mode()).slice(0, SENT), limit: limit(), gaps: config.gapsBetweenGroups };
+      const given = {
+        pinned: byRecency(state.pins).slice(0, SENT), tracked: tracked(state, mode()).slice(0, SENT),
+        limits: limits(), gaps: config.gapsBetweenGroups,
+      };
       try {
         const found = await call(remote, 'set', [given]);
         harpoon = found ?? harpoon;
@@ -205,13 +218,17 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         save();
         return [`Mode: ${arg}${arg === 'off' ? ': nothing tracked or shown' : arg === 'writes' ? ': files Pi writes' : arg === 'reads' ? ': files Pi reads' : ': files Pi reads or writes'}`, true];
       case 'limit': {
-        if (!arg) return [`Limit: ${limit()} tracked files`, true];
-        const n = /^\d+$/.test(arg) ? Number(arg) : NaN;
-        if (!isLimit(n)) return [`Usage: limit <0-${MAX_LIMIT}>`, false];
-        state.limit = n;
+        const now = limits();
+        if (!arg) return [`Limits: tracked ${said(now.tracked)}, pinned ${said(now.pinned)}`, true];
+        const [group, value = '', ...rest] = arg.split(/\s+/);
+        const limit = value === 'off' ? false : /^\d+$/.test(value) ? Number(value) : NaN;
+        if (!LIMITS.includes(group as typeof LIMITS[number]) || !isLimit(limit) || rest.length) {
+          return [`Usage: limit [tracked | pinned] [0-${MAX_LIMIT} | off]`, false];
+        }
+        state[group === 'tracked' ? 'trackedLimit' : 'pinnedLimit'] = limit;
         changed();
         save();
-        return [`Limit: ${n} tracked files`, true];
+        return [`Limit: ${group} ${said(limit)}`, true];
       }
       case 'clear': {
         const which = arg || 'all';
@@ -238,8 +255,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       return [`${name} (${entries.length}):`, ...entries.map(({ path, time: at }) => `  ${file(path)}  ${time(at)}`)];
     };
     const lines = [
-      `Mode: ${mode()}${state.mode ? ' (set in this session)' : ''} · limit: ${limit()}${state.limit !== undefined ? ' (set in this session)' : ''}`,
-      `Config: ${configPath()}${problem ? ` (${problem})` : ''}: mode ${config.mode}, limit ${config.limit}, gapsBetweenGroups ${config.gapsBetweenGroups}`,
+      `Mode: ${mode()}${state.mode ? ' (set in this session)' : ''} · limits: tracked ${said(limits().tracked)}${state.trackedLimit !== undefined ? ' (set in this session)' : ''}, pinned ${said(limits().pinned)}${state.pinnedLimit !== undefined ? ' (set in this session)' : ''}`,
+      `Config: ${configPath()}${problem ? ` (${problem})` : ''}: mode ${config.mode}, trackedLimit ${said(config.trackedLimit)}, pinnedLimit ${said(config.pinnedLimit)}, gapsBetweenGroups ${config.gapsBetweenGroups}`,
       `Neovim: ${remote ? 'attached' : 'not attached'} · harpoon: ${harpoon === undefined ? 'not loaded yet' : harpoon ? 'found' : 'not found'}${failure ? ` · last error: ${failure}` : ''}`,
     ];
     if (remote) {
@@ -350,10 +367,11 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       },
     });
   command('mode', `Which files Pi tracks in your harpoon list: ${MODES.join(', ')}`, MODES);
-  command('limit', `How many tracked files Pi shows in your harpoon list (0-${MAX_LIMIT})`);
+  command('limit', `How many of Pi's tracked or pinned files your harpoon list shows: tracked|pinned 0-${MAX_LIMIT}|off`,
+    LIMITS.flatMap(group => [group, `${group} off`]));
   command('clear', "Clear Pi's files from your harpoon list: tracked, pinned or all (default)", GROUPS);
   pi.registerCommand('nvim-harpoon', {
-    description: "Show Pi's files in your harpoon list, and why: mode, limit, sets, the list by group",
+    description: "Show Pi's files in your harpoon list, and why: mode, limits, sets, the list by group",
     handler: async (_args, ctx) => {
       try { ctx.ui.notify(await report(), 'info'); } catch (error) { ctx.ui.notify(errorText(error), 'warning'); }
     },

@@ -10,7 +10,7 @@ harpoon2 in that Neovim (loaded for it if lazy) and no install. It changes nothi
 Three groups, top to bottom:
 
 1. **Yours**: what you add, in your order, holes and all. Pi never moves or removes them.
-2. **Pinned**: files Pi pins with its tool, newest first, up to the pinned limit (none by default).
+2. **Pinned**: files Pi pins with its tool, newest first, up to the pinned limit (10 by default).
 3. **Tracked**: files Pi touched on its own, newest first, up to the tracked limit (10 by default).
 
 With `"gapsBetweenGroups": true` in the [config](#config), harpoon's menu shows a blank line
@@ -53,7 +53,7 @@ counts once, at its latest touch.
 {
   "mode": "all",
   "trackedLimit": 10,
-  "pinnedLimit": false,
+  "pinnedLimit": 10,
   "gapsBetweenGroups": false
 }
 ```

@@ -40,7 +40,7 @@ const SETTINGS: { [K in keyof Settings]: Spec<Settings[K]> } = {
   trackedLimit: limit, pinnedLimit: limit, gapsBetweenGroups: flag,
 };
 const NAMES = Object.keys(SETTINGS) as (keyof Settings)[];
-const DEFAULTS: Settings = { mode: 'all', trackedLimit: 10, pinnedLimit: false, gapsBetweenGroups: false };
+const DEFAULTS: Settings = { mode: 'all', trackedLimit: 10, pinnedLimit: 10, gapsBetweenGroups: false };
 const isName = (name: string): name is keyof Settings => name in SETTINGS;
 const show = <K extends keyof Settings>(name: K, value: Settings[K]) => SETTINGS[name].show(value);
 /** Those of `values` that are settings' values, by name; and what is wrong with the others. */

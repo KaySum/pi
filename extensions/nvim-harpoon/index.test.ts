@@ -284,12 +284,12 @@ test('files deleted or moved go from the list, moved ones not followed', { skip 
 
 test('the limits, tracked and pinned, by config and by command, or none', { skip }, async () => {
   const [a, b, c, d, e, f] = [await file(), await file(), await file(), await file(), await file(), await file()];
-  // By default, 10 tracked and every pin.
+  // By default, 10 tracked and 10 pinned.
   const p = await pi();
   for (const path of [a, b, c]) await p.result('write', { path });
   await p.harpoon({ action: 'pin', files: [value(d), value(e), value(f)] });
   await shows([value(d), value(e), value(f), value(c), value(b), value(a)]);
-  assert.equal(await p.run('nvim-harpoon-limit'), 'trackedLimit 10, pinnedLimit off');
+  assert.equal(await p.run('nvim-harpoon-limit'), 'trackedLimit 10, pinnedLimit 10');
   assert.equal(await p.run('nvim-harpoon-limit', 'tracked 1'), 'trackedLimit 1 (this session)');
   assert.equal(await p.run('nvim-harpoon-limit', 'pinned 2'), 'pinnedLimit 2 (this session)');
   await shows([value(d), value(e), value(c)]);
@@ -352,7 +352,7 @@ test('/nvim-harpoon-config changes the config file, applied at once over the ses
   const p = await pi();
   assert.match(await p.run('nvim-harpoon'), /pinnedLimit takes 0-100, or off \(false in the config\) for none; no setting colour/);
   assert.equal(await p.run('nvim-harpoon-config'),
-    'Settings: mode all, trackedLimit 1, pinnedLimit off, gapsBetweenGroups false');
+    'Settings: mode all, trackedLimit 1, pinnedLimit 10, gapsBetweenGroups false');
   for (const path of [a, b]) await p.result('write', { path });
   await p.harpoon({ action: 'pin', files: [value(c), value(d)] });
   await shows([value(c), value(d), value(b)]);

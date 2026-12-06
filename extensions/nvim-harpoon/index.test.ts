@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { launch } from '../nvim-service/service.mjs';
@@ -655,4 +655,29 @@ test('a $NAME in a file\'s name is part of it, the environment having that varia
   await remove(literal);
   await shows([value(expanded)]);
   assert.match(await eventually(() => p.told()), new RegExp(`removed \\$NVIM_HARPOON_TEST\\.ts from`));
+});
+
+test('with the editor in /, a user\'s file Pi touches stays theirs, listed and saved, after Pi too', { skip }, async () => {
+  const [a, b] = [await file(), await file()];
+  await lua(`vim.api.nvim_set_current_dir('/')`);
+  try {
+    // From /, harpoon's values are the paths without their first slash.
+    const rooted = (path: string) => path.slice(1);
+    await add(a);
+    await shows([rooted(a)]);
+    const p = await pi();
+    await p.result('read', { path: a });
+    assert.match(await p.harpoon({ action: 'pin', files: [a] }), /Already in the user's own list/);
+    await p.harpoon({ action: 'pin', files: [b] });
+    await shows([rooted(a), rooted(b)]);
+    assert.match(await saved(), new RegExp(basename(a).replace('.', '\\.')));
+    await p.shutdown();
+    p.nvim.close();
+    running.delete(p);
+    await eventually(async () => !(await lua(`return package.loaded['nvim_harpoon.v1'] ~= nil`)));
+    await shows([rooted(a)]);
+    assert.match(await saved(), new RegExp(basename(a).replace('.', '\\.')));
+  } finally {
+    await lua(`vim.api.nvim_set_current_dir(...)`, work);
+  }
 });

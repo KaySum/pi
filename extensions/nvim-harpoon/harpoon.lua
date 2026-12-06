@@ -82,7 +82,12 @@ if not S then
 
 	-- A file's identity, however spelled (`./a`, `b/../a`, absolute): its normalized absolute path.
 	local function absolute(list, value)
-		return identity(value:sub(1, 1) == "/" and value or list.config.get_root_dir() .. "/" .. value)
+		if value:sub(1, 1) == "/" then
+			return identity(value)
+		end
+		-- A root of `/` takes no second slash: `//a` would be another path than Pi's `/a`.
+		local root = list.config.get_root_dir()
+		return identity(root .. (root:sub(-1) == "/" and "" or "/") .. value)
 	end
 	S.absolute = absolute
 
@@ -97,7 +102,8 @@ if not S then
 	end
 
 	-- Entries of every Pi's `kind`, by file: newest first, each once, with the Pis that gave it.
-	-- `take(pi, entry, id)` says whether to keep an entry, `id` its file's identity.
+	-- `take(pi, entry, id, value)` says whether to keep an entry: `id` its file's identity, `value`
+	-- the list's for it.
 	local function merged(list, kind, take)
 		local Path = require("plenary.path")
 		local root = list.config.get_root_dir()
@@ -105,11 +111,11 @@ if not S then
 		for channel, pi in pairs(S.pis) do
 			for _, entry in ipairs(pi[kind]) do
 				local id = identity(entry.path)
+				local value = Path:new(id):make_relative(root)
 				local dropped = (S.dropped[channel] or {})[id]
-				if not (dropped and entry.time <= dropped) and take(pi, entry, id) then
+				if not (dropped and entry.time <= dropped) and take(pi, entry, id, value) then
 					local found = by[id]
 					if not found then
-						local value = Path:new(id):make_relative(root)
 						found = { value = value, path = id, time = entry.time, line = entry.line, owners = {} }
 						by[id] = found
 					elseif entry.time > found.time then
@@ -193,9 +199,10 @@ if not S then
 		-- Each Pi's own limits, on what it would add.
 		local function limited(kind, skip)
 			local counts = {}
-			return merged(list, kind, function(pi, _, id)
+			return merged(list, kind, function(pi, _, id, value)
 				local limit, count = pi.limits[kind], counts[pi] or 0
-				if skip(id) or (limit and count >= limit) then
+				-- Nor one the list would know as a user's item: it would be taken for Pi's, and go.
+				if skip(id) or users[value] or (limit and count >= limit) then
 					return false
 				end
 				counts[pi] = count + 1

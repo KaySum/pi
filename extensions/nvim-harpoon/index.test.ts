@@ -753,3 +753,24 @@ test('after a change of directory, what the user did to the old list is of its o
     await lua(`vim.api.nvim_set_current_dir(...)`, work);
   }
 });
+
+test('a pin removed in the menu as the last Pi goes stays out, and Pi is told, coming back from its session at once', { skip }, async () => {
+  const [mine, x, y] = [await file(), await file(), await file()];
+  await add(mine);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [y] });
+  await p.harpoon({ action: 'pin', files: [x] });
+  await p.fire('agent_end');
+  await shows([value(mine), value(x), value(y)]);
+  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
+    vim.api.nvim_buf_set_lines(0, 1, 2, false, {})`);
+  await p.shutdown();
+  p.nvim.close();
+  running.delete(p);
+  await eventually(async () => await lua(`local S = package.loaded['nvim_harpoon.v1']; return S ~= nil and next(S.pis) == nil`));
+  const back = await pi(p.branch);
+  await lua(`require('harpoon').ui:toggle_quick_menu()`);
+  assert.match(await eventually(() => back.told()), new RegExp(`removed ${value(x)}`));
+  assert.match(await back.harpoon({ action: 'list' }), new RegExp(`Pinned now: ${value(y)}$`, 'm'));
+  await shows([value(mine), value(y)]);
+});

@@ -20,8 +20,10 @@ if not S then
 	-- dropped: by channel, then path, the newest time that Pi had given it when the user removed or
 	-- took it: its entries no newer stay out. Each Pi's own, as each has its own clock.
 	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
-	S = { pis = {}, managed = {}, dropped = {}, jumped = {} }
-	package.loaded[KEY] = S
+	-- left: by path, { time, kind } of Pi's files the user removed or took with no Pi there to tell,
+	-- kept past this state for a Pi that comes with them again.
+	S = { pis = {}, managed = {}, dropped = {}, jumped = {}, left = package.loaded[KEY .. ".left"] or {} }
+	package.loaded[KEY], package.loaded[KEY .. ".left"] = S, S.left
 
 	local function menu_open()
 		local ui = S.harpoon and S.harpoon.ui
@@ -162,7 +164,7 @@ if not S then
 			end
 		end
 		if #removed == 0 and #taken == 0 then
-			return
+			return removed, taken
 		end
 		for _, path in ipairs(removed) do
 			drop(path)
@@ -172,6 +174,31 @@ if not S then
 		end
 		for _, pi in pairs(S.pis) do
 			pcall(pi.notify, "nvim-harpoon:changed", { removed = removed, taken = taken })
+		end
+		return removed, taken
+	end
+
+	-- What the user did to Pi's files with no Pi there, as `channel` gives them now: it is told,
+	-- and they stay out, but for those it gave since.
+	function S.recall(channel)
+		local pi, said = S.pis[channel], { removed = {}, taken = {} }
+		for path, left in pairs(S.left) do
+			local latest
+			for _, kind in ipairs({ "pinned", "tracked" }) do
+				for _, entry in ipairs(pi[kind]) do
+					if entry.time <= left.time and identity(entry.path) == path then
+						latest = math.max(latest or entry.time, entry.time)
+					end
+				end
+			end
+			if latest then
+				S.dropped[channel] = S.dropped[channel] or {}
+				S.dropped[channel][path] = latest
+				table.insert(said[left.kind], path)
+			end
+		end
+		if #said.removed > 0 or #said.taken > 0 then
+			pcall(pi.notify, "nvim-harpoon:changed", said)
 		end
 	end
 
@@ -183,6 +210,21 @@ if not S then
 		end
 		if next(S.pis) == nil then
 			-- The last Pi went while the menu was open: gone now, its items known by what they are.
+			-- What the user did in it is kept for a Pi coming back with those files.
+			if S.list then
+				local times = {}
+				for _, entry in pairs(S.managed) do
+					times[entry.path] = entry.time
+				end
+				local removed, taken = noticed(S.list)
+				for kind, paths in pairs({ removed = removed, taken = taken }) do
+					for _, path in ipairs(paths) do
+						if times[path] then
+							S.left[path] = { time = times[path], kind = kind }
+						end
+					end
+				end
+			end
 			S.unpatch()
 			return
 		end
@@ -419,6 +461,7 @@ remote.nvim_harpoon = auto
 -- Whether harpoon is there to show them in; nil if not asked, as there
 -- was nothing to show.
 function auto.set(state)
+	local first = not S.pis[channel]
 	S.pis[channel] = {
 		notify = function(...)
 			remote.notify(...)
@@ -428,6 +471,9 @@ function auto.set(state)
 		limits = state.limits,
 		separators = state.separators,
 	}
+	if first then
+		S.recall(channel)
+	end
 	-- Nothing to show needs no harpoon: it is not loaded for it.
 	if not S.harpoon and #state.pinned == 0 and #state.tracked == 0 then
 		return vim.NIL

@@ -12,8 +12,7 @@ const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
 const call = module('nvim_harpoon', MODULE);
 // Of the session's entries, those with its state; of the agent's messages, those telling it of its pins.
 const TYPE = 'nvim-harpoon';
-// The footer's statuses go by key, alphabetically: under nvim-remote's, so right after its `nvim`.
-const STATUS = 'nvim-remote/harpoon';
+const STATUS = 'nvim-harpoon';
 const GROUPS = ['tracked', 'pinned', 'all'] as const;
 const MAX_LIMIT = 100;
 

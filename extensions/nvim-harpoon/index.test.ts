@@ -417,14 +417,14 @@ test('Pi\'s files are the session\'s: saved in it, restored with it, gone with P
   assert.match(await again.told() ?? '', /cleared Pi's pins/);
 });
 
-test('the status shows the mode while Pi is attached, right after nvim\'s', { skip }, async () => {
+test('the status shows the mode while Pi is attached, with nvim\'s', { skip }, async () => {
   const p = await pi();
-  await eventually(() => p.statuses['nvim-remote/harpoon'] === 'harpoon:all');
-  assert.deepEqual(Object.keys(p.statuses).filter(key => p.statuses[key]).sort(), ['nvim-remote', 'nvim-remote/harpoon']);
+  await eventually(() => p.statuses['nvim-harpoon'] === 'harpoon:all');
+  assert.deepEqual(Object.keys(p.statuses).filter(key => p.statuses[key]).sort(), ['nvim-harpoon', 'nvim-remote']);
   await p.run('nvim-harpoon-mode', 'off');
-  await eventually(() => p.statuses['nvim-remote/harpoon'] === 'harpoon:off');
+  await eventually(() => p.statuses['nvim-harpoon'] === 'harpoon:off');
   p.nvim.close();
-  await eventually(() => p.statuses['nvim-remote/harpoon'] === undefined);
+  await eventually(() => p.statuses['nvim-harpoon'] === undefined);
 });
 
 test('the commands in Neovim reach Pi', { skip }, async () => {

@@ -370,7 +370,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
 
   registerRemoteTool(pi, {
     name: 'nvim_harpoon',
-    label: 'Harpoon pins',
+    label: 'Neovim harpoon',
     promptSnippet: "Pin files to the user's harpoon list in Neovim, for them to jump to",
     description: "Pin files to the harpoon list of the Neovim Pi runs beside, for the user to jump to: below the user's own items, above the files Pi tracks on its own (those it reads or writes, as the user chose). pin adds files, the newest pinned first; unpin removes them; list says what is pinned. A file already in the user's own part of the list is theirs, not pinned.",
     promptGuidelines: [

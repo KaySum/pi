@@ -80,13 +80,13 @@ if not S then
 		S.managed = {}
 	end
 
-	-- A file's identity, however spelled (`./a`, `b/../a`, absolute): its normalized absolute path.
-	local function absolute(list, value)
+	-- A file's identity, however spelled (`./a`, `b/../a`, absolute): its normalized absolute path,
+	-- `value` taken from under `root`.
+	local function absolute(root, value)
 		if value:sub(1, 1) == "/" then
 			return identity(value)
 		end
 		-- A root of `/` takes no second slash: `//a` would be another path than Pi's `/a`.
-		local root = list.config.get_root_dir()
 		return identity(root .. (root:sub(-1) == "/" and "" or "/") .. value)
 	end
 	S.absolute = absolute
@@ -132,7 +132,8 @@ if not S then
 		return out
 	end
 
-	-- What the user did to `list` since its last layout: removed items, or added (taken) ones.
+	-- What the user did to `list` since its last layout: removed items, or added (taken) ones. Its
+	-- values are from under the root it was laid out in, not the directory now.
 	-- Each Pi is told, and none gives them again till it touches them anew.
 	local function noticed(list)
 		local present = {}
@@ -152,12 +153,12 @@ if not S then
 		for i = 1, n do
 			local item = slots[i]
 			if item and S.users and not S.users[item.value] then
-				taken[#taken + 1] = absolute(list, item.value)
+				taken[#taken + 1] = absolute(S.root, item.value)
 			end
 		end
 		for value in pairs(S.users or {}) do
 			if not present[value] then
-				removed[#removed + 1] = absolute(list, value)
+				removed[#removed + 1] = absolute(S.root, value)
 			end
 		end
 		if #removed == 0 and #taken == 0 then
@@ -186,6 +187,7 @@ if not S then
 			return
 		end
 		local list = S.harpoon:list()
+		local root = list.config.get_root_dir()
 		if list ~= S.list then
 			-- Another list (the user changed directory): Pi's items leave the old one, unannounced,
 			-- once what the user did to it (in a menu closed here, say) is seen.
@@ -204,7 +206,7 @@ if not S then
 			local item = slots[i]
 			if item then
 				users[item.value] = true
-				owned[absolute(list, item.value)] = true
+				owned[absolute(root, item.value)] = true
 			end
 		end
 
@@ -253,7 +255,7 @@ if not S then
 			end
 		end
 		list.items, list._length = items, n
-		S.managed, S.users = managed, users
+		S.managed, S.users, S.root = managed, users, root
 	end
 
 	function S.schedule()
@@ -445,6 +447,7 @@ function auto.inspect()
 	end
 	S.reconcile()
 	local list = S.harpoon:list()
+	local root = list.config.get_root_dir()
 	-- With a menu open, S.managed still describes the menu's list, which may be another root's.
 	local known = list == S.list and S.managed or {}
 	local slots = {}
@@ -453,7 +456,7 @@ function auto.inspect()
 		local managed = item and known[item.value]
 		slots[i] = {
 			value = item and item.value or "",
-			path = item and S.absolute(list, item.value) or "",
+			path = item and S.absolute(root, item.value) or "",
 			group = managed and managed.group or (item and "user" or "hole"),
 			mine = managed and vim.tbl_contains(managed.owners, channel) or false,
 		}

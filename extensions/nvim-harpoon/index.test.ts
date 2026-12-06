@@ -725,3 +725,31 @@ test('rows of Pi\'s deleted in the menu stay out, and Pi is told, though the men
   await p.fire('before_agent_start');
   await shows([value(mine)]);
 });
+
+test('after a change of directory, what the user did to the old list is of its own files, not the same names here', { skip }, async () => {
+  const [mine, keep, taken] = [await file('same.ts'), await file('keep.ts'), await file('taken.ts')];
+  const [same, other] = [await file('next/same.ts'), await file('next/taken.ts')];
+  const next = join(work, 'next');
+  await add(mine);
+  await add(keep);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [same, other, taken] });
+  await shows(['same.ts', 'keep.ts', 'next/same.ts', 'next/taken.ts', 'taken.ts']);
+  try {
+    // Their own file removed in the menu, closed here.
+    await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())
+      vim.api.nvim_buf_set_lines(0, 0, 1, false, {})
+      vim.api.nvim_set_current_dir(...)
+      h.ui:toggle_quick_menu()`, next);
+    await lua(`vim.api.nvim_set_current_dir(...)`, work);
+    await shows(['keep.ts', 'next/same.ts', 'next/taken.ts', 'taken.ts']);
+    // Pi's file taken, the directory changed before Pi lays the list out again.
+    await lua(`local path, dir = ...
+      vim.cmd.edit(vim.fn.fnameescape(path)); require('harpoon'):list():add()
+      vim.api.nvim_set_current_dir(dir)`, taken, next);
+    assert.match(await eventually(() => p.told()), /added taken\.ts to/);
+    assert.match(await p.harpoon({ action: 'list' }), /Pinned now: next\/same\.ts, next\/taken\.ts$/m);
+  } finally {
+    await lua(`vim.api.nvim_set_current_dir(...)`, work);
+  }
+});

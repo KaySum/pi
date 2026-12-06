@@ -11,15 +11,16 @@ export type Limit = number | false;
 export type Settings = {
   mode: Mode; trackedLimit: Limit; pinnedLimit: Limit; gapsBetweenGroups: boolean;
 };
-/** A session's files, and the settings changed in it (the config's otherwise). */
-export type State = { settings: Partial<Settings>; reads: Times; writes: Times; pins: Times };
-export type Entry = { path: string; time: number };
+/** A session's files, the lines pins are at (of those pinned at one), and the settings changed in
+ * it (the config's otherwise). */
+export type State = { settings: Partial<Settings>; reads: Times; writes: Times; pins: Times; lines: Record<string, number> };
+export type Entry = { path: string; time: number; line?: number };
 type Id = { dev: number; ino: number };
 
 // Kept per set: more than any list shows, so that files gone or a higher limit leave others to show.
 const KEEP = 200;
 
-export const empty = (): State => ({ settings: {}, reads: {}, writes: {}, pins: {} });
+export const empty = (): State => ({ settings: {}, reads: {}, writes: {}, pins: {}, lines: {} });
 
 export const byRecency = (times: Times): Entry[] => Object.entries(times)
   .map(([path, time]) => ({ path, time }))
@@ -43,11 +44,18 @@ export function touch(times: Times, path: string, time = stamp()) {
   if (paths.length > KEEP) for (const { path } of byRecency(times).slice(KEEP)) delete times[path];
 }
 
+/** The pins, newest first, each with its line, if it has one. */
+export const pinned = (state: State): Entry[] =>
+  byRecency(state.pins).map(entry => entry.path in state.lines ? { ...entry, line: state.lines[entry.path] } : entry);
+
 const sets = (state: State) => [state.reads, state.writes, state.pins];
 export const paths = (state: State) => new Set(sets(state).flatMap(Object.keys));
 
 export function forget(state: State, gone: Iterable<string>) {
-  for (const path of gone) for (const times of sets(state)) delete times[path];
+  for (const path of gone) {
+    for (const times of sets(state)) delete times[path];
+    delete state.lines[path];
+  }
 }
 
 export function rename(state: State, from: string, to: string) {
@@ -55,6 +63,10 @@ export function rename(state: State, from: string, to: string) {
     if (!(from in times)) continue;
     times[to] = Math.max(times[to] ?? 0, times[from]);
     delete times[from];
+  }
+  if (from in state.lines) {
+    state.lines[to] = state.lines[from];
+    delete state.lines[from];
   }
 }
 

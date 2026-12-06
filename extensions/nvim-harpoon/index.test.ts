@@ -216,6 +216,39 @@ test('pins go between the user\'s files and tracked ones; the agent is told the 
   await shows([value(mine), value(b), value(a)]);
 });
 
+test('a pin at a line: the user\'s first jump to it lands there, open or not; later jumps are harpoon\'s own', { skip }, async () => {
+  const [a, b] = [await file(), await file()];
+  await writeFile(a, Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join('\n'));
+  const p = await pi();
+  assert.equal(await p.harpoon({ action: 'pin', files: [{ file: value(a), line: 30 }, value(b)] }),
+    `Pinned ${value(a)}:30, ${value(b)}\nPinned now: ${value(a)}:30, ${value(b)}`);
+  await shows([value(a), value(b)]);
+  const jump = (n: number): Promise<[string, number]> =>
+    lua(`require('harpoon'):list():select(${n}); return { vim.fn.expand('%:.'), vim.fn.line('.') }`);
+  // The menu's text drawn after its lines: [line, text].
+  const drawn = (): Promise<[number, string][]> => lua(`local h = require('harpoon')
+    h.ui:toggle_quick_menu(h:list())
+    local found = {}
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, -1, 0, -1, { details = true })) do
+      if mark[4].virt_text then table.insert(found, { mark[2] + 1, mark[4].virt_text[1][1] }) end
+    end
+    h.ui:toggle_quick_menu()
+    return found`);
+  assert.deepEqual(await drawn(), [[1, ':30']]);
+  assert.deepEqual(await jump(1), [value(a), 30]);
+  assert.deepEqual(await drawn(), []);
+  // Moved on, then back: where harpoon takes them, not the pin's line again.
+  await lua(`vim.api.nvim_win_set_cursor(0, { 5, 0 })`);
+  await jump(2);
+  assert.deepEqual(await jump(1), [value(a), 5]);
+  // Pinned anew at another line, the file open: the next jump lands there.
+  await p.harpoon({ action: 'pin', files: [{ file: value(a), line: 42 }] });
+  await lua(`vim.cmd.enew()`);
+  assert.deepEqual(await jump(1), [value(a), 42]);
+  // Without a line, none.
+  assert.match(await p.harpoon({ action: 'pin', files: [value(a)] }), new RegExp(`Pinned now: ${value(a)}, `));
+});
+
 test('menu edits: the user\'s order is kept, Pi\'s items stay in their groups, lines removed are told', { skip }, async () => {
   const [a, b, m1, m2] = [await file(), await file(), await file(), await file()];
   await add(m1);
@@ -364,7 +397,7 @@ test('Pi\'s files are the session\'s: saved in it, restored with it, gone with P
   const [a, b] = [await file(), await file()];
   const p = await pi();
   await p.result('write', { path: a });
-  await p.harpoon({ action: 'pin', files: [value(b)] });
+  await p.harpoon({ action: 'pin', files: [{ file: value(b), line: 1 }] });
   await p.run('nvim-harpoon-mode', 'all');
   await p.fire('agent_end');
   const branch = [...p.branch];
@@ -373,6 +406,7 @@ test('Pi\'s files are the session\'s: saved in it, restored with it, gone with P
   running.delete(p);
   await shows([]);
   const again = await pi(branch);
+  assert.match(await again.harpoon({ action: 'list' }), new RegExp(`Pinned now: ${value(b)}:1`));
   await shows([value(b), value(a)]);
   assert.match(await again.run('nvim-harpoon'), /mode all \(this session\)/);
   await again.run('nvim-harpoon-clear', 'tracked');

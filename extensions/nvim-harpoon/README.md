@@ -86,11 +86,14 @@ one to attach.
 
 | Action | Does |
 | --- | --- |
-| `pin` | Pins `files`, the first on top. One already yours is left to you, and said. |
+| `pin` | Pins `files`, the first on top: each a path, or `{ file, line }`. One already yours is left to you, and said. |
 | `unpin` | Unpins `files`; tracked ones stay tracked. |
 | `list` | Says what is pinned. |
 
-Pi pins a file when you ask where something is.
+Pi pins a file when you ask where something is, at its line if it is in one place. Your first jump
+to a pin with a line (`<leader>1`, the menu) puts your cursor on it, open file or not; later jumps
+are harpoon's own, to where you left it. Until that first jump, harpoon's menu shows the line,
+dimmed, after the file (`src/app.ts :42`); it is only drawn, not in the list.
 
 ## Development
 

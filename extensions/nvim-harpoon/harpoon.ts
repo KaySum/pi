@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import {
-  MODES, byRecency, empty, fileId, forget, moves, paths, rename, touch, tracked, type Limit, type Mode, type Settings, type State,
+  MODES, byRecency, empty, fileId, forget, moves, paths, pinned, rename, touch, tracked, type Limit, type Mode, type Settings, type State,
 } from './files.ts';
 
 const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
@@ -127,7 +127,8 @@ function restored(data: unknown): State | undefined {
     && Object.values(value).every(time => typeof time === 'number');
   if (!saved || !times(saved.reads) || !times(saved.writes) || !times(saved.pins)) return undefined;
   const changed = typeof saved.settings === 'object' && saved.settings !== null ? settings(saved.settings).valid : {};
-  return { settings: changed, reads: { ...saved.reads }, writes: { ...saved.writes }, pins: { ...saved.pins } };
+  const lines = Object.fromEntries(Object.entries(saved.lines ?? {}).filter(([path, line]) => path in saved.pins! && Number.isInteger(line) && line > 0));
+  return { settings: changed, reads: { ...saved.reads }, writes: { ...saved.writes }, pins: { ...saved.pins }, lines };
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -149,6 +150,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   const mode = () => current().mode;
   const file = (path: string) => relative(cwd(), path).startsWith('..') ? path : relative(cwd(), path);
   const files = (list: string[]) => list.map(file).join(', ');
+  // Pins, as said: each with its line, if it has one.
+  const pinsSaid = (list: string[]) => list.map(path => path in state.lines ? `${file(path)}:${state.lines[path]}` : file(path)).join(', ');
 
   function changed() {
     unsaved = true;
@@ -199,7 +202,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       if (prune()) unsaved = true;
       const now = current();
       const given = {
-        pinned: byRecency(state.pins).slice(0, SENT), tracked: tracked(state, now.mode).slice(0, SENT),
+        pinned: pinned(state).slice(0, SENT), tracked: tracked(state, now.mode).slice(0, SENT),
         limits: { tracked: now.trackedLimit, pinned: now.pinnedLimit },
         gaps: now.gapsBetweenGroups,
       };
@@ -293,7 +296,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         const pins = Object.keys(state.pins);
         if (which !== 'pinned') Object.assign(state, { reads: {}, writes: {} });
         if (which !== 'tracked') {
-          state.pins = {};
+          Object.assign(state, { pins: {}, lines: {} });
           if (pins.length) facts.push(`the user cleared Pi's pins (${files(pins)}) from their harpoon list`);
         }
         changed();
@@ -325,7 +328,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         if (!laid.slots.length) lines.push('  (empty)');
       }
     }
-    lines.push(...set('Pins', state.pins), ...set('Writes', state.writes), ...set('Reads', state.reads));
+    lines.push(`Pins (${pinned(state).length}):`, ...pinned(state).map(({ path, time: at, line }) => `  ${file(path)}${line ? `:${line}` : ''}  ${time(at)}`));
+    lines.push(...set('Writes', state.writes), ...set('Reads', state.reads));
     return lines.join('\n');
   }
 
@@ -353,7 +357,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   const tell = () => {
     if (!facts.length) return undefined;
     const pins = Object.keys(state.pins);
-    const text = `Pi's pins in the user's harpoon list changed: ${facts.join('; ')}. Pinned now: ${pins.length ? files(pins) : 'none'}.`;
+    const text = `Pi's pins in the user's harpoon list changed: ${facts.join('; ')}. Pinned now: ${pins.length ? pinsSaid(pins) : 'none'}.`;
     facts = [];
     return text;
   };
@@ -372,44 +376,54 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     name: 'nvim_harpoon',
     label: 'Neovim harpoon',
     promptSnippet: "Pin files to the user's harpoon list in Neovim, for them to jump to",
-    description: "Pin files to the harpoon list of the Neovim Pi runs beside, for the user to jump to: below the user's own items, above the files Pi tracks on its own (those it reads or writes, as the user chose). pin adds files, the newest pinned first; unpin removes them; list says what is pinned. A file already in the user's own part of the list is theirs, not pinned.",
+    description: "Pin files to the harpoon list of the Neovim Pi runs beside, for the user to jump to: below the user's own items, above the files Pi tracks on its own (those it reads or writes, as the user chose). pin adds files, the newest pinned first, each at a line if given: the user's first jump to it puts their cursor there. unpin removes them; list says what is pinned. A file already in the user's own part of the list is theirs, not pinned.",
     promptGuidelines: [
-      "When the user asks where something is, pin the file with nvim_harpoon. Do not pin a file the user removed again unless asked.",
+      "When the user asks where something is, pin the file with nvim_harpoon, at its line if it is in one place. Do not pin a file the user removed again unless asked.",
     ],
     executionMode: 'sequential',
     parameters,
     async execute(_id, raw, _signal, _onUpdate, ctx) {
-      const params = raw as { action: 'pin' | 'unpin' | 'list'; files?: string[] };
+      const params = raw as { action: 'pin' | 'unpin' | 'list'; files?: (string | { file: string; line?: number })[] };
       const remote = nvim();
       if (!remote) throw new Error('Pi is not attached to Neovim');
-      const asked = [...new Set((params.files ?? []).map(path => resolve(ctx.cwd, path.replace(/^~(?=\/|$)/, homedir()))))];
+      // Each file once, the line given last for it.
+      const at = new Map<string, number | undefined>();
+      for (const spec of params.files ?? []) {
+        const { file: path, line } = typeof spec === 'string' ? { file: spec, line: undefined } : spec;
+        at.set(resolve(ctx.cwd, path.replace(/^~(?=\/|$)/, homedir())), line);
+      }
+      const asked = [...at.keys()];
       if (params.action !== 'list' && !asked.length) throw new Error(`${params.action} needs files`);
       const lines: string[] = [];
       if (params.action === 'pin') {
         const missing = asked.filter(path => !fileId(path)), found = asked.filter(path => fileId(path));
         // The first asked, newest: on top.
-        for (const path of found.toReversed()) touch(state.pins, path);
+        for (const path of found.toReversed()) {
+          touch(state.pins, path);
+          if (at.get(path)) state.lines[path] = at.get(path)!;
+          else delete state.lines[path];
+        }
         unsaved = true;
         const laid = await layout(remote);
         if (laid === undefined) throw new Error(harpoon === false ? 'harpoon is not installed in Neovim' : failure ?? 'harpoon is not in use');
         const yours = new Set(laid.slots.filter(slot => slot.group === 'user').map(slot => slot.path));
         const theirs = found.filter(path => yours.has(path));
-        for (const path of theirs) delete state.pins[path];
+        for (const path of theirs) { delete state.pins[path]; delete state.lines[path]; }
         changed();
-        const pinned = found.filter(path => !yours.has(path));
-        if (pinned.length) lines.push(`Pinned ${files(pinned)}`);
+        const done = found.filter(path => !yours.has(path));
+        if (done.length) lines.push(`Pinned ${pinsSaid(done)}`);
         if (theirs.length) lines.push(`Already in the user's own list, so not pinned: ${files(theirs)}`);
         if (missing.length) lines.push(`No such file: ${files(missing)}`);
       } else if (params.action === 'unpin') {
         const was = asked.filter(path => path in state.pins);
-        for (const path of was) delete state.pins[path];
+        for (const path of was) { delete state.pins[path]; delete state.lines[path]; }
         changed();
         if (was.length) lines.push(`Unpinned ${files(was)}`);
         const not = asked.filter(path => !was.includes(path));
         if (not.length) lines.push(`Not pinned: ${files(not)}`);
       }
       const pins = byRecency(state.pins).map(entry => entry.path);
-      lines.push(`Pinned now: ${pins.length ? files(pins) : 'none'}`);
+      lines.push(`Pinned now: ${pins.length ? pinsSaid(pins) : 'none'}`);
       return { content: [{ type: 'text', text: lines.join('\n') }], details: {} };
     },
   });

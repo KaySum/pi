@@ -15,10 +15,11 @@ local S = package.loaded[KEY]
 if not S then
 	-- pis: by channel, { notify, pinned, tracked, limits, gaps }, each entry { path, time }; a limit
 	-- false for none.
-	-- managed: by value, what was last placed: { path, group, owners }.
+	-- managed: by value, what was last placed: { path, group, owners, time, line? }.
 	-- users: the user's values when last laid out; nil until first, so that those there are no news.
 	-- dropped: by path, when the user last removed or took it: entries touched before stay out.
-	S = { pis = {}, managed = {}, dropped = {} }
+	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
+	S = { pis = {}, managed = {}, dropped = {}, jumped = {} }
 	package.loaded[KEY] = S
 
 	local function now()
@@ -88,10 +89,11 @@ if not S then
 				if not (dropped and entry.time <= dropped) and take(pi, entry, value) then
 					local found = by[value]
 					if not found then
-						found = { value = value, path = entry.path, time = entry.time, owners = {} }
+						found = { value = value, path = entry.path, time = entry.time, line = entry.line, owners = {} }
 						by[value] = found
+					elseif entry.time > found.time then
+						found.time, found.line = entry.time, entry.line
 					end
-					found.time = math.max(found.time, entry.time)
 					found.owners[#found.owners + 1] = channel
 				end
 			end
@@ -199,7 +201,9 @@ if not S then
 			for _, entry in ipairs(group[2]) do
 				n = n + 1
 				items[n] = existing[entry.value] or { value = entry.value, context = { row = 1, col = 0 } }
-				managed[entry.value] = { path = entry.path, group = group[1], owners = entry.owners }
+				managed[entry.value] = {
+					path = entry.path, group = group[1], owners = entry.owners, time = entry.time, line = entry.line,
+				}
 			end
 		end
 		list.items, list._length = items, n
@@ -262,24 +266,46 @@ if not S then
 			return out
 		end
 
-		-- With gapsBetweenGroups (if any Pi wants them), a blank line in the menu between groups:
-		-- drawn, not in the list, so that its numbers are those of the files.
-		local ns = vim.api.nvim_create_namespace("nvim_harpoon_gaps")
-		local function gaps(event)
-			if not any("gaps") or harpoon.ui.active_list ~= S.list then
+		-- Drawn in the menu, not in the list, so that its lines and numbers are those of the files:
+		-- with gapsBetweenGroups (if any Pi wants them), a blank line between groups; and after a pin
+		-- at a line, the line, until the user's first jump to it has gone there.
+		local ns = vim.api.nvim_create_namespace("nvim_harpoon_menu")
+		local function decorate(event)
+			if harpoon.ui.active_list ~= S.list then
 				return
 			end
-			local before
+			local gaps, before = any("gaps"), nil
 			for i = 1, S.list._length do
 				local item = S.list.items[i]
 				if item then
 					local managed = S.managed[item.value]
 					local group = managed and managed.group or "user"
-					if before and group ~= before then
+					if gaps and before and group ~= before then
 						vim.api.nvim_buf_set_extmark(event.bufnr, ns, i - 1, 0, { virt_lines = { { { "" } } }, virt_lines_above = true })
 					end
 					before = group
+					if group == "pinned" and managed.line and S.jumped[managed.path] ~= managed.time then
+						vim.api.nvim_buf_set_extmark(event.bufnr, ns, i - 1, 0, { virt_text = { { ":" .. managed.line, "Comment" } } })
+					end
 				end
+			end
+		end
+
+		-- A pin at a line: the user's first jump to it puts their cursor there, as harpoon would
+		-- not for a file already open. Later jumps are harpoon's own.
+		local function landed(event)
+			if not (S.list and event and event.buffer) then
+				return
+			end
+			local name = vim.api.nvim_buf_get_name(event.buffer)
+			local pin = S.managed[require("plenary.path"):new(name):make_relative(S.list.config.get_root_dir())]
+			if not (pin and pin.line and S.jumped[pin.path] ~= pin.time) then
+				return
+			end
+			S.jumped[pin.path] = pin.time
+			local line = math.min(pin.line, vim.api.nvim_buf_line_count(event.buffer))
+			if pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 }) then
+				vim.cmd("normal! zvzz")
 			end
 		end
 
@@ -291,7 +317,8 @@ if not S then
 			REMOVE = schedule,
 			REORDER = schedule,
 			LIST_CHANGE = schedule,
-			UI_CREATE = gaps,
+			UI_CREATE = decorate,
+			NAVIGATE = landed,
 			REPLACE = function(event)
 				if event and event.list == S.list and event.item then
 					S.managed[event.item.value] = nil
@@ -333,7 +360,7 @@ local channel = remote.channel
 local auto = {}
 remote.nvim_harpoon = auto
 
--- This Pi's files: `pinned` and `tracked`, lists of { path, time }, newest first; `limits`, how
+-- This Pi's files: `pinned` and `tracked`, lists of { path, time, line? }, newest first; `limits`, how
 -- many of each to show (false for all); `gaps`, whether to draw a gap between groups in the menu.
 -- Whether harpoon is there to show them in; nil if not asked, as there
 -- was nothing to show.

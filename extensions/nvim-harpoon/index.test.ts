@@ -50,6 +50,7 @@ async function pi(branch: Entry[] = []) {
   const bus = new EventEmitter(), hooks = new EventEmitter();
   const tools: Record<string, Tool> = {}, commands: Record<string, Command> = {};
   const notes: [string, string | undefined][] = [];
+  const statuses: Record<string, string | undefined> = {};
   let active: string[] = [];
   const api = {
     events: { on: (channel: string, handler: (data: unknown) => void) => bus.on(channel, handler), emit: (channel: string, data: unknown) => bus.emit(channel, data) },
@@ -62,7 +63,7 @@ async function pi(branch: Entry[] = []) {
   } as unknown as ExtensionAPI;
   const ctx = {
     cwd: work, hasUI: true, sessionManager: { getBranch: () => branch },
-    ui: { setStatus() {}, notify: (text: string, type?: string) => notes.push([text, type]) },
+    ui: { setStatus: (key: string, text?: string) => { statuses[key] = text; }, notify: (text: string, type?: string) => notes.push([text, type]) },
   };
   const fire = (event: string, data: object = {}) => Promise.all(hooks.listeners(event).map(handler => handler(data, ctx)));
   const ready = new Promise<Remote>(resolve => bus.once('nvim-remote:ready', resolve));
@@ -75,7 +76,7 @@ async function pi(branch: Entry[] = []) {
   const run = async (name: string, args = '') => { await commands[name].handler(args, ctx); return notes.at(-1)![0]; };
   // What the agent is told as a run starts.
   const told = async () => ((await fire('before_agent_start')).find(Boolean) as { message?: { content: string } })?.message?.content;
-  const p = { nvim, branch, harpoon, run, result, told, fire, shutdown: () => fire('session_shutdown') };
+  const p = { nvim, branch, harpoon, run, result, told, fire, statuses, shutdown: () => fire('session_shutdown') };
   running.add(p);
   return p;
 }
@@ -414,6 +415,16 @@ test('Pi\'s files are the session\'s: saved in it, restored with it, gone with P
   await again.run('nvim-harpoon-clear');
   await shows([]);
   assert.match(await again.told() ?? '', /cleared Pi's pins/);
+});
+
+test('the status shows the mode while Pi is attached, right after nvim\'s', { skip }, async () => {
+  const p = await pi();
+  await eventually(() => p.statuses['nvim-remote/harpoon'] === 'harpoon:all');
+  assert.deepEqual(Object.keys(p.statuses).filter(key => p.statuses[key]).sort(), ['nvim-remote', 'nvim-remote/harpoon']);
+  await p.run('nvim-harpoon-mode', 'off');
+  await eventually(() => p.statuses['nvim-remote/harpoon'] === 'harpoon:off');
+  p.nvim.close();
+  await eventually(() => p.statuses['nvim-remote/harpoon'] === undefined);
 });
 
 test('the commands in Neovim reach Pi', { skip }, async () => {

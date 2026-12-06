@@ -12,6 +12,8 @@ const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
 const call = module('nvim_harpoon', MODULE);
 // Of the session's entries, those with its state; of the agent's messages, those telling it of its pins.
 const TYPE = 'nvim-harpoon';
+// The footer's statuses go by key, alphabetically: under nvim-remote's, so right after its `nvim`.
+const STATUS = 'nvim-remote/harpoon';
 const GROUPS = ['tracked', 'pinned', 'all'] as const;
 const MAX_LIMIT = 100;
 
@@ -145,6 +147,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // Whether harpoon was there when last asked (undefined: not asked); the last failure to reach it.
   let harpoon: boolean | undefined;
   let failure: string | undefined;
+  // The session's UI, for the status: `harpoon:<mode>` while Pi is attached.
+  let ui: ExtensionContext['ui'] | undefined;
   const cwd = useCwd(pi);
   const current = (): Settings => ({ ...config, ...state.settings });
   const mode = () => current().mode;
@@ -164,6 +168,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   }
   // The state of the session's branch, as last saved there.
   function restore(ctx: ExtensionContext) {
+    ui = ctx.ui;
     ({ config, problem } = readConfig());
     if (problem) ctx.ui.notify(problem, 'warning');
     const saved = ctx.sessionManager.getBranch()
@@ -198,6 +203,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   function push() {
     sending = sending.then(async () => {
       const remote = nvim();
+      ui?.setStatus(STATUS, remote ? `harpoon:${mode()}` : undefined);
       if (!remote) return;
       if (prune()) unsaved = true;
       const now = current();
@@ -244,6 +250,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     });
     void push();
   });
+  pi.events.on('nvim-remote:stopped', () => ui?.setStatus(STATUS, undefined));
 
   // A setting as it is now, and whether this session changed it.
   const shown = (name: keyof Settings) =>

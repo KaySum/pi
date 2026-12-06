@@ -69,6 +69,9 @@ the config's is changed.
 
 ## Commands
 
+While Pi is attached, the status bar shows the mode right after nvim-remote's `nvim`:
+`harpoon:all`, `harpoon:writes`, `harpoon:reads` or `harpoon:off` (status key `nvim-remote/harpoon`).
+
 | In Pi | In Neovim | Does |
 | --- | --- | --- |
 | `/nvim-harpoon` | `:PiHarpoon` | Debug: settings, config, the list by group and whose, every file with its time. |

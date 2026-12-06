@@ -66,15 +66,19 @@ one brings them back. `gapsBetweenGroups` is whether an empty slot separates the
 `skipEmptySlotsInNumbering` makes harpoon's numbers count files only, while Pi is attached:
 `select(3)` (`<leader>3`) is the third file, any empty slot (a gap or one of yours) not counted,
 and `next` and `prev` step from file to file; the menu still opens the line under the cursor.
-Changes by the commands below are for the session and override `mode` and the limits.
+A setting that is wrong or unknown is said as the session starts, and the default used for it.
+`/nvim-harpoon-config` changes the file and applies it at once. `/nvim-harpoon-mode` and
+`/nvim-harpoon-limit` change a setting for the session only: kept in it, over the config's until
+the config's is changed.
 
 ## Commands
 
 | In Pi | In Neovim | Does |
 | --- | --- | --- |
-| `/nvim-harpoon` | `:PiHarpoon` | Debug: mode, limits, config, the list by group and whose, every file with its time. |
-| `/nvim-harpoon-mode [mode]` | `:PiHarpoonMode [mode]` | Sets the mode, or says it. |
-| `/nvim-harpoon-limit [tracked\|pinned] [n\|off]` | `:PiHarpoonLimit [...]` | Sets a limit (`off` for none), or says both. |
+| `/nvim-harpoon` | `:PiHarpoon` | Debug: settings, config, the list by group and whose, every file with its time. |
+| `/nvim-harpoon-config [setting] [value\|reset]` | `:PiHarpoonConfig [...]` | Writes a setting to the config file, applied at once (`off` for a limit's `false`); `reset` takes it out, back to the default. With no value, says it; with nothing, says them all. |
+| `/nvim-harpoon-mode [mode]` | `:PiHarpoonMode [mode]` | Sets the mode for this session, or says it. |
+| `/nvim-harpoon-limit [tracked\|pinned] [n\|off]` | `:PiHarpoonLimit [...]` | Sets a limit for this session (`off` for none), or says both. |
 | `/nvim-harpoon-clear [tracked\|pinned\|all]` | `:PiHarpoonClear [...]` | Clears Pi's files (all, by default); Pi is told of pins cleared. |
 
 The Neovim commands are added as Pi attaches and go with it; with several Pis, they reach the last

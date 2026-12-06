@@ -8,15 +8,18 @@ export type Mode = typeof MODES[number];
 export type Times = Record<string, number>;
 /** How many files of a group to show; false for no limit. */
 export type Limit = number | false;
-/** A session's files; `mode` and the limits only once changed in it, the config's otherwise. */
-export type State = { mode?: Mode; trackedLimit?: Limit; pinnedLimit?: Limit; reads: Times; writes: Times; pins: Times };
+export type Settings = {
+  mode: Mode; trackedLimit: Limit; pinnedLimit: Limit; gapsBetweenGroups: boolean; skipEmptySlotsInNumbering: boolean;
+};
+/** A session's files, and the settings changed in it (the config's otherwise). */
+export type State = { settings: Partial<Settings>; reads: Times; writes: Times; pins: Times };
 export type Entry = { path: string; time: number };
 type Id = { dev: number; ino: number };
 
 // Kept per set: more than any list shows, so that files gone or a higher limit leave others to show.
 const KEEP = 200;
 
-export const empty = (): State => ({ reads: {}, writes: {}, pins: {} });
+export const empty = (): State => ({ settings: {}, reads: {}, writes: {}, pins: {} });
 
 export const byRecency = (times: Times): Entry[] => Object.entries(times)
   .map(([path, time]) => ({ path, time }))

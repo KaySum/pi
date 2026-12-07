@@ -21,7 +21,7 @@ if not S then
 	-- took it: its entries no newer stay out. Each Pi's own, as each has its own clock.
 	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
 	-- All of it goes with the last Pi: nothing is kept for one to come.
-	S = { pis = {}, managed = {}, dropped = {}, jumped = {} }
+	S = { pis = {}, managed = {}, dropped = {}, jumped = {}, listings = {} }
 	package.loaded[KEY] = S
 
 	local function menu_open()
@@ -29,6 +29,41 @@ if not S then
 		return ui and ui.win_id ~= nil and vim.api.nvim_win_is_valid(ui.win_id) or false
 	end
 	S.menu_open = menu_open
+
+	-- A directory's names, read once a layout (S.listings, emptied as each starts); in lower case
+	-- (Unicode's, as Pi's), once a name is looked for so.
+	local function listing(dir)
+		local names = S.listings[dir]
+		if not names then
+			names = { exact = {} }
+			local scan = vim.uv.fs_scandir(dir)
+			while scan do
+				local entry = vim.uv.fs_scandir_next(scan)
+				if not entry then
+					break
+				end
+				names.exact[entry] = true
+			end
+			S.listings[dir] = names
+		end
+		return names
+	end
+
+	-- `name` in `dir` as the directory lists it, on a disk that ignores case.
+	local function spelled(dir, name)
+		local names = listing(dir)
+		if names.exact[name] then
+			return name
+		end
+		if not names.folded then
+			names.folded = {}
+			for entry in pairs(names.exact) do
+				local folded = vim.fn.tolower(entry)
+				names.folded[folded] = names.folded[folded] or entry
+			end
+		end
+		return names.folded[vim.fn.tolower(name)] or name
+	end
 
 	-- A file's path, normalized (`.` and `..` resolved) as the file it is: `$NAME` in it is part of
 	-- its name, not the environment's.
@@ -42,17 +77,7 @@ if not S then
 		end
 		local out = ""
 		for name in path:gmatch("[^/]+") do
-			local found, scan = nil, vim.uv.fs_scandir(out == "" and "/" or out)
-			while scan and found ~= name do
-				local entry = vim.uv.fs_scandir_next(scan)
-				if not entry then
-					break
-				end
-				if entry == name or (not found and entry:lower() == name:lower()) then
-					found = entry
-				end
-			end
-			out = out .. "/" .. (found or name)
+			out = out .. "/" .. spelled(out == "" and "/" or out, name)
 		end
 		return out
 	end
@@ -201,7 +226,7 @@ if not S then
 	end
 
 	function S.reconcile()
-		S.scheduled = false
+		S.scheduled, S.listings = false, {}
 		if not S.harpoon or menu_open() then
 			-- The menu's edits arrive with its save; its closing brings this back.
 			return

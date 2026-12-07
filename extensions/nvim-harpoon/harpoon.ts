@@ -124,7 +124,7 @@ export function readConfig(): { config: Settings; problem?: string } {
 const located = (cwd: string, path: string) => cased(resolve(cwd, path.replace(/^~(?=\/|$)/, homedir())));
 
 /** A state saved in a session, if it is one: only its absolute paths, as Pi saves them. Times past
- * what a Date can hold are moved back together, the newest to now: from there, stamps one apart
+ * what a Date can hold are given again after all others, in their order: past them, stamps one apart
  * would soon be the same number. */
 function restored(data: unknown): State | undefined {
   const saved = data as Partial<State> | undefined;
@@ -132,10 +132,15 @@ function restored(data: unknown): State | undefined {
     && Object.values(value).every(time => typeof time === 'number');
   if (!saved || !times(saved.reads) || !times(saved.writes) || !times(saved.pins)) return undefined;
   const sets = [saved.reads!, saved.writes!, saved.pins!];
-  const newest = Math.max(...sets.flatMap(Object.values));
-  const shift = newest > 8.64e15 ? Date.now() - newest : 0;
+  let newest = Date.now();
+  const over = new Set<number>();
+  for (const times of sets) for (const time of Object.values(times)) {
+    if (time > 8.64e15) over.add(time);
+    else newest = Math.max(newest, time);
+  }
+  const given = new Map([...over].sort((a, b) => a - b).map((time, i) => [time, newest + i + 1]));
   const [reads, writes, pins] = sets.map(times => Object.fromEntries(Object.entries(times)
-    .filter(([path]) => isAbsolute(path)).map(([path, time]) => [path, time + shift])));
+    .filter(([path]) => isAbsolute(path)).map(([path, time]) => [path, given.get(time) ?? time])));
   const changed = typeof saved.settings === 'object' && saved.settings !== null ? settings(saved.settings).valid : {};
   const lines = Object.fromEntries(Object.entries(saved.lines ?? {}).filter(([path, line]) => path in pins && Number.isInteger(line) && line > 0));
   return { settings: changed, reads, writes, pins, lines };

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -919,32 +919,61 @@ test('a config file starting with a byte-order mark is read, and changed, as one
   await rm(path);
 });
 
+test('a layout reads each directory once, however many of Pi\'s files are links in it', { skip }, async () => {
+  for (let i = 0; i < 200; i++) await file(`modules/store/f${i}.js`);
+  const links = [];
+  for (let i = 0; i < 30; i++) {
+    links.push(join(work, `modules/link-${i}.js`));
+    await symlink(`store/f${i}.js`, links[i]);
+  }
+  const p = await pi();
+  for (const path of links) await p.result('read', { path });
+  await shows(links.toReversed().slice(0, 10).map(value));
+  const scans = await lua(`local uv, S, scans = vim.uv, package.loaded['nvim_harpoon.v1'], {}
+    local scandir = uv.fs_scandir
+    uv.fs_scandir = function(dir) scans[dir] = (scans[dir] or 0) + 1 return scandir(dir) end
+    S.reconcile()
+    uv.fs_scandir = scandir
+    return vim.tbl_values(scans)`);
+  assert.ok(scans.length > 0 && scans.every((n: number) => n === 1), JSON.stringify(scans));
+});
+
+test('a session with far more entries than Pi keeps starts, its files gone or not', { skip }, async () => {
+  const kept = await file();
+  const reads = Object.fromEntries(Array.from({ length: 300_000 }, (_, i) => [`/nonexistent/r${i}`, i]));
+  await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), reads: { ...reads, [kept]: Date.now() } } }]);
+  await shows([value(kept)]);
+});
+
 const caseless = existsSync(join(work, '..', 'WORK'));
 test('on a disk that ignores case, spellings differing only in case are one file: the user\'s stays theirs, Pi\'s shows once', { skip: skip || (!caseless && 'the disk is case-sensitive') }, async () => {
-  const x = (await file('case/Readme.md'), await file('case/Notes.md'));
-  // Not the disk's spelling, as harpoon may have from its data file: an edited buffer's name is the disk's.
-  await lua(`require('harpoon'):list():add({ value = 'case/readme.md', context = { row = 1, col = 0 } })`);
+  const x = (await file('case/Readme.md'), await file('case/Été.md'), await file('case/Notes.md'));
+  // Not the disk's spelling, as harpoon may have from its data file: an edited buffer's name is the
+  // disk's, but for letters past ASCII.
+  await lua(`for _, value in ipairs({ ... }) do require('harpoon'):list():add({ value = value, context = { row = 1, col = 0 } }) end`,
+    'case/readme.md', 'case/été.md');
   const p = await pi();
-  assert.match(await p.harpoon({ action: 'pin', files: ['case/README.md', 'CASE/notes.MD'] }),
-    /^Pinned case\/Notes\.md\nAlready in the user's own list, so not pinned: case\/Readme\.md\n/);
+  assert.match(await p.harpoon({ action: 'pin', files: ['case/README.md', 'CASE/notes.MD', 'case/Été.md'] }),
+    /^Pinned case\/Notes\.md\nAlready in the user's own list, so not pinned: case\/Readme\.md, case\/Été\.md\n/);
   await p.result('read', { path: 'case/NOTES.md' });
   await p.result('read', { path: 'case/readme.md' });
-  await shows(['case/readme.md', 'case/Notes.md']);
+  await shows(['case/readme.md', 'case/été.md', 'case/Notes.md']);
   assert.equal(await p.harpoon({ action: 'unpin', files: ['case/notes.md'] }), 'Unpinned case/Notes.md\nPinned now: none');
-  await shows(['case/readme.md', 'case/Notes.md']);
+  await shows(['case/readme.md', 'case/été.md', 'case/Notes.md']);
   assert.equal(x, join(work, 'case/Notes.md'));
 });
 
 // Last: should it fail, the stamps of the tests after it would be stuck too.
-test('times past what a Date can hold are moved back to now, in order: later pins go on top, and restore again', { skip }, async () => {
-  const [a, b, c] = [await file(), await file(), await file()];
-  const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [a]: 2 ** 53 } } }]);
+test('times past what a Date can hold are given again after the others, in order: later pins go on top, and restore again', { skip }, async () => {
+  const [a, b, c, d, old, older] = [await file(), await file(), await file(), await file(), await file(), await file()];
+  const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [a]: 1e300, [d]: 2 ** 53, [old]: 2000, [older]: 1000 } } }]);
   await p.harpoon({ action: 'pin', files: [b] });
   await p.harpoon({ action: 'pin', files: [c] });
-  await shows([value(c), value(b), value(a)]);
+  const order = [c, b, a, d, old, older].map(value);
+  await shows(order);
   await p.shutdown();
   p.nvim.close();
   running.delete(p);
   await pi(p.branch);
-  await shows([value(c), value(b), value(a)]);
+  await shows(order);
 });

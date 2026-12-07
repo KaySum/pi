@@ -867,3 +867,42 @@ test('a Neovim command the editor does not take says why, as a warning, in what 
     await lua(`vim.notify, vim.o.columns, _G.said, _G.notify, _G.columns = _G.notify, _G.columns, nil, nil, nil`);
   }
 });
+
+test('a file with a newline in its name, which harpoon cannot list, is neither tracked nor pinned: the menu still opens', { skip }, async () => {
+  const [mine, read, asked, kept] = [await file('mine.ts'), await file('a\nb.ts'), await file('c\nd.ts'), await file('e\nf.ts')];
+  await add(mine);
+  const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [kept]: Date.now() } } }]);
+  await p.result('read', { path: read });
+  assert.equal(await p.harpoon({ action: 'pin', files: [asked] }),
+    'Not pinned, as harpoon cannot list a name with a newline: "c\\nd.ts"\nPinned now: none');
+  await shows(['mine.ts']);
+  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list()); h.ui:toggle_quick_menu()`);
+  await shows(['mine.ts']);
+  assert.match(await saved(), /mine\.ts/);
+});
+
+test('harpoon reloaded while Pi is attached: Pi\'s files go to the new one, and the old one is let go', { skip }, async () => {
+  const [mine, x, y] = [await file('mine.ts'), await file('x.ts'), await file('y.ts')];
+  await add(mine);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [x] });
+  await shows(['mine.ts', 'x.ts']);
+  await saved();
+  await lua(`_G.old_list = require('harpoon.list')
+    require('plenary.reload').reload_module('harpoon')
+    require('harpoon'):setup({ settings = { save_on_toggle = true } })`);
+  await p.harpoon({ action: 'pin', files: [y] });
+  await shows(['mine.ts', 'y.ts', 'x.ts']);
+  assert.doesNotMatch(await saved(), /[xy]\.ts/);
+  assert.equal(await lua(`local old = _G.old_list; _G.old_list = nil
+    return debug.getinfo(old.add, 'S').source:find('/harpoon/lua/harpoon/') ~= nil`), true);
+});
+
+// Last: should it fail, the stamps of the tests after it would be stuck too.
+test('a restored time past what a Date can hold is no state: later pins still go newest first', { skip }, async () => {
+  const [a, b, c] = [await file(), await file(), await file()];
+  const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [a]: 2 ** 53 } } }]);
+  await p.harpoon({ action: 'pin', files: [b] });
+  await p.harpoon({ action: 'pin', files: [c] });
+  await shows([value(c), value(b)]);
+});

@@ -275,10 +275,32 @@ if not S then
 		end)
 	end
 
+	-- Pi's items out of the list, and harpoon's functions and listeners as they were.
+	local function release()
+		if S.list then
+			strip(S.list)
+		end
+		for name, fn in pairs(S.original) do
+			S.List[name] = fn
+		end
+		local listeners = S.harpoon._extensions.listeners
+		for i = #listeners, 1, -1 do
+			if listeners[i] == S.listener then
+				table.remove(listeners, i)
+			end
+		end
+		pcall(vim.api.nvim_del_augroup_by_id, S.group)
+		S.harpoon, S.list, S.users = nil, nil, nil
+	end
+
 	-- Hook into harpoon, once it can be found (loading it if lazy): false if it cannot.
 	function S.patch()
-		if S.harpoon then
+		if S.harpoon and S.harpoon == package.loaded.harpoon then
 			return true
+		end
+		-- harpoon reloaded (as a plugin manager does): the old one let go, the new one hooked.
+		if S.harpoon then
+			release()
 		end
 		local ok, harpoon = pcall(require, "harpoon")
 		if not ok or type(harpoon) ~= "table" or not harpoon.list then
@@ -388,30 +410,16 @@ if not S then
 		harpoon:extend(listener)
 		local group = vim.api.nvim_create_augroup("nvim_harpoon", { clear = true })
 		vim.api.nvim_create_autocmd({ "DirChanged", "WinClosed" }, { group = group, callback = schedule })
-		S.harpoon, S.original, S.listener, S.group = harpoon, original, listener, group
+		S.harpoon, S.List, S.original, S.listener, S.group = harpoon, List, original, listener, group
 		return true
 	end
 
 	-- The last Pi gone: its items out of the list, and harpoon as it was.
 	function S.unpatch()
 		package.loaded[KEY] = nil
-		if not S.harpoon then
-			return
+		if S.harpoon then
+			release()
 		end
-		if S.list then
-			strip(S.list)
-		end
-		local List = require("harpoon.list")
-		for name, fn in pairs(S.original) do
-			List[name] = fn
-		end
-		local listeners = S.harpoon._extensions.listeners
-		for i = #listeners, 1, -1 do
-			if listeners[i] == S.listener then
-				table.remove(listeners, i)
-			end
-		end
-		pcall(vim.api.nvim_del_augroup_by_id, S.group)
 	end
 end
 

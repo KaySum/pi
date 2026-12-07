@@ -69,6 +69,10 @@ export function forget(state: State, gone: Iterable<string>) {
   }
 }
 
+/** Whether harpoon's list can hold `path`: its menu shows each item on one line, and fails on a newline,
+ * leaving an empty menu that closing saves over the user's list. */
+export const listable = (path: string) => !path.includes('\n');
+
 /** Whether `path` is a file. */
 export function isFile(path: string) {
   try { return statSync(path).isFile(); } catch { return false; }

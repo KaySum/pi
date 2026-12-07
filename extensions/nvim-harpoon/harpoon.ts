@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import {
-  KEEP, MODES, after, byRecency, empty, forget, isFile, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
+  KEEP, MODES, after, byRecency, empty, forget, isFile, listable, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
 } from './files.ts';
 
 const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
@@ -121,8 +121,9 @@ export function readConfig(): { config: Settings; problem?: string } {
 /** A state saved in a session, if it is one. */
 function restored(data: unknown): State | undefined {
   const saved = data as Partial<State> | undefined;
+  // Times a Date can hold: far past them, stamps one apart would be the same number, unordered.
   const times = (value: unknown) => typeof value === 'object' && value !== null
-    && Object.values(value).every(time => typeof time === 'number');
+    && Object.values(value).every(time => typeof time === 'number' && Math.abs(time) <= 8.64e15);
   if (!saved || !times(saved.reads) || !times(saved.writes) || !times(saved.pins)) return undefined;
   const changed = typeof saved.settings === 'object' && saved.settings !== null ? settings(saved.settings).valid : {};
   const lines = Object.fromEntries(Object.entries(saved.lines ?? {}).filter(([path, line]) => path in saved.pins! && Number.isInteger(line) && line > 0));
@@ -175,9 +176,10 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     void push();
   }
 
-  // Files gone from disk (deleted, or moved: a moved file is not followed) out of every set.
+  // Files gone from disk (deleted, or moved: a moved file is not followed) out of every set, and
+  // any harpoon cannot list.
   function prune() {
-    const missing = [...paths(state)].filter(path => !isFile(path));
+    const missing = [...paths(state)].filter(path => !listable(path) || !isFile(path));
     forget(state, missing);
     return missing.length > 0;
   }
@@ -358,7 +360,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       && (['edit', 'write', 'read'] as string[]).includes(event.toolName)
       ? resolve(ctx.cwd, path.replace(/^~(?=\/|$)/, homedir())) : undefined;
     let dirty = prune();
-    if (touched && isFile(touched)) {
+    if (touched && listable(touched) && isFile(touched)) {
       touch(event.toolName === 'read' ? state.reads : state.writes, touched);
       dirty = true;
     }
@@ -408,7 +410,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       if (params.action !== 'list' && !asked.length) throw new Error(`${params.action} needs files`);
       const lines: string[] = [];
       if (params.action === 'pin') {
-        const missing = asked.filter(path => !isFile(path)), found = asked.filter(path => isFile(path));
+        const unlistable = asked.filter(path => !listable(path)), listed = asked.filter(listable);
+        const missing = listed.filter(path => !isFile(path)), found = listed.filter(path => isFile(path));
         // The user's own first: pinning one would only take the place of another pin.
         const laid = await layout(remote);
         if (laid === undefined) throw new Error(harpoon === false ? 'harpoon is not installed in Neovim' : failure ?? 'harpoon is not in use');
@@ -420,6 +423,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         if (done.length) lines.push(`Pinned ${pinsSaid(done)}${unsentSaid(unsent, 'it shows them once it can')}`);
         if (theirs.length) lines.push(`Already in the user's own list, so not pinned: ${files(theirs)}`);
         if (missing.length) lines.push(`No such file: ${files(missing)}`);
+        if (unlistable.length) lines.push(`Not pinned, as harpoon cannot list a name with a newline: ${unlistable.map(path => JSON.stringify(file(path))).join(', ')}`);
       } else if (params.action === 'unpin') {
         const was = asked.filter(path => path in state.pins);
         for (const path of was) { delete state.pins[path]; delete state.lines[path]; }

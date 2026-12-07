@@ -188,10 +188,19 @@ test('at a prompt calls fail at once, and input answers it', async t => {
 test('a call gives up after its timeout, and the editor stays usable', async t => {
   const remote = await attached(t);
   const start = Date.now();
-  await assert.rejects(remote.lua('vim.wait(1000)', [], { timeout: 150 }), /did not answer within 150 ms/);
+  await assert.rejects(remote.lua('vim.wait(1000)', [], { timeout: 150 }), /did not answer within 150 ms; whatever was asked may still finish there$/);
   assert.ok(Date.now() - start < 900);
   assert.equal(await remote.lua('return 1', [], { timeout: 5000 }), 1); // Queued behind the wait, then answered.
   assert.equal(await remote.lua('vim.wait(200) return 2', [], { timeout: Infinity }), 2);
+});
+
+test('a call timed out before its prompt check is answered says it was not sent, and is not run', async t => {
+  const remote = await attached(t);
+  await lua('vim.g.unsent = nil');
+  const busy = lua('vim.uv.sleep(600)');
+  await assert.rejects(remote.lua('vim.g.unsent = true', [], { timeout: 150 }), /did not answer within 150 ms; what was asked was not sent$/);
+  await busy;
+  assert.equal(await lua('return vim.g.unsent'), null);
 });
 
 test('a call can be aborted, with the reason it was', async t => {

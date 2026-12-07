@@ -679,6 +679,21 @@ test('a pin or unpin the editor does not take is sent once more, and said if tha
   await shows([]);
 });
 
+test('an update the editor does not take is sent again on its own, once it can take it', { skip }, async () => {
+  const a = await file();
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(a)] });
+  await shows([value(a)]);
+  const original = p.nvim.lua;
+  p.nvim.lua = async (code, args = [], options) => {
+    if (args[0] === 'set') throw new Error('timed out');
+    return original(code, args, options);
+  };
+  assert.match(await p.harpoon({ action: 'unpin', files: [value(a)] }), /could not be updated \(timed out\)/);
+  p.nvim.lua = original;
+  await shows([]);
+});
+
 test('a file the user has, however spelled, is theirs: Pi\'s copy of it neither shows, nor takes a slot, nor moves their cursor', { skip }, async () => {
   const [target, other] = [await file('target.ts'), await file('other.ts')];
   await writeFile(target, 'one\ntwo\nthree\nfour\nfive\n');

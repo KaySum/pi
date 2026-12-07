@@ -15,6 +15,8 @@ const TYPE = 'nvim-harpoon';
 const STATUS = 'nvim-harpoon';
 const GROUPS = ['tracked', 'pinned', 'all'] as const;
 const MAX_LIMIT = KEEP;
+// How long after a send the editor did not take to send again: a busy editor may never have got it.
+const RETRY_MS = 2000;
 
 // Each setting: whether a value (as JSON has it) is one, the value written in a command, how it
 // is shown, the words to complete, and what it takes.
@@ -233,6 +235,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // What this Pi gives the editor, sent in order: each send reads the state as it is then.
   // Each send resolves to why it failed, if it did.
   let sending: Promise<string | undefined> = Promise.resolve(undefined);
+  let retry: ReturnType<typeof setTimeout> | undefined;
   function push() {
     sending = sending.then(async () => {
       const remote = nvim();
@@ -252,7 +255,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         failure = undefined;
         restoresSent = restore;
       } catch (error) { failure = errorText(error); }
-      if (!failure && ownedUnchecked) await yieldOwned(remote);
+      if (failure) retry ??= setTimeout(() => { retry = undefined; void push(); }, RETRY_MS).unref();
+      else if (ownedUnchecked) await yieldOwned(remote);
       return failure;
     });
     return sending;
@@ -413,7 +417,10 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
 
   pi.on('session_start', (_event, ctx) => restore(ctx));
   pi.on('session_tree', (_event, ctx) => restore(ctx));
-  pi.on('session_shutdown', () => save());
+  pi.on('session_shutdown', () => {
+    clearTimeout(retry);
+    save();
+  });
   pi.on('agent_end', () => save());
 
   pi.on('tool_result', async (event, ctx) => {

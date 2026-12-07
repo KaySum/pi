@@ -158,6 +158,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // Whether harpoon was there when last asked (undefined: not asked); the last failure to reach it.
   let harpoon: boolean | undefined;
   let failure: string | undefined;
+  // Restores made, and the number when the editor last took a send: a restored state replaces what
+  // the user removed from this Pi before, there too.
+  let restores = 0, restoresSent = 0;
   // The session's UI, for the status: `harpoon:<mode>` while Pi is attached.
   let ui: ExtensionContext['ui'] | undefined;
   const cwd = useCwd(pi);
@@ -190,10 +193,24 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     const saved = ctx.sessionManager.getBranch()
       .filter(entry => entry.type === 'custom' && entry.customType === TYPE).at(-1) as { data?: unknown } | undefined;
     state = restored(saved?.data) ?? empty();
+    restores++;
     after(state);
     unsaved = false;
     facts = [];
-    void push();
+    void push().then(yieldOwned);
+  }
+
+  // Restored pins of files in the user's own part of the list go, as pinning one would not pin it.
+  async function yieldOwned() {
+    const remote = nvim(), session = state;
+    if (!remote || !Object.keys(state.pins).length) return;
+    const laid = await call(remote, 'inspect').catch(() => undefined) as Layout | false | undefined;
+    if (!laid || state !== session) return;
+    const yours = laid.slots.filter(slot => slot.group === 'user' && slot.path in state.pins).map(slot => slot.path);
+    if (!yours.length) return;
+    for (const path of yours) { delete state.pins[path]; delete state.lines[path]; }
+    facts.push(`${files(yours)} ${yours.length > 1 ? 'are' : 'is'} in the user's own part of the harpoon list: no longer Pi's pins`);
+    changed();
   }
 
   // Files gone from disk (deleted, or moved: a moved file is not followed) out of every set, and
@@ -213,8 +230,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       ui?.setStatus(STATUS, remote ? `harpoon:${mode()}` : undefined);
       if (!remote) return undefined;
       if (prune()) unsaved = true;
-      const now = current();
+      const now = current(), restore = restores;
       const given = {
+        restored: restore !== restoresSent,
         pinned: pinned(state), tracked: tracked(state, now.mode).slice(0, KEEP),
         limits: { tracked: now.trackedLimit, pinned: now.pinnedLimit },
         separators: now.separatorsBetweenGroups,
@@ -223,6 +241,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         const found = await call(remote, 'set', [given]);
         harpoon = found ?? harpoon;
         failure = undefined;
+        restoresSent = restore;
       } catch (error) { failure = errorText(error); }
       return failure;
     });
@@ -285,7 +304,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         await say([said, short], ok);
       } catch (error) { await say([errorText(error)], false); }
     });
-    void push();
+    void push().then(yieldOwned);
   });
   pi.events.on('nvim-remote:stopped', () => ui?.setStatus(STATUS, undefined));
 

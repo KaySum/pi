@@ -468,6 +468,39 @@ test('a session\'s saved states stay as saved: going back in its tree restores t
   assert.match(await p.run('nvim-harpoon-mode'), /^mode all:/);
 });
 
+test('going back in the tree to a point that pinned a file the user removed since shows it again, as Pi says', { skip }, async () => {
+  const a = await file();
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(a)] });
+  await p.fire('agent_end');
+  const then = p.branch.length;
+  await remove(a);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === 'Pinned now: none');
+  await p.fire('agent_end');
+  await shows([]);
+  p.branch.length = then;
+  await p.fire('session_tree');
+  await shows([value(a)]);
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(a)}`);
+});
+
+test('going back in the tree to a point that pinned a file the user has taken as their own: theirs, not pinned, and Pi is told', { skip }, async () => {
+  const a = await file();
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(a)] });
+  await p.fire('agent_end');
+  const then = p.branch.length;
+  await add(a);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === 'Pinned now: none');
+  await p.told();
+  await p.fire('agent_end');
+  p.branch.length = then;
+  await p.fire('session_tree');
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === 'Pinned now: none');
+  assert.match(await p.told() ?? '', /in the user's own part of the harpoon list: no longer Pi's pins/);
+  await shows([value(a)]);
+});
+
 test('the last Pi detaching with the menu open: closing the menu adds none of Pi\'s files, nor saves them', { skip }, async () => {
   const [a, mine] = [await file('must-never-save-pi.ts'), await file()];
   await add(mine);

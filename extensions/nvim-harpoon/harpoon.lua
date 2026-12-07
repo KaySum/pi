@@ -428,10 +428,15 @@ local auto = {}
 remote.nvim_harpoon = auto
 
 -- This Pi's files: `pinned` and `tracked`, lists of { path, time, line? }, newest first; `limits`, how
--- many of each to show (false for all); `separators`, whether to name groups in the menu.
+-- many of each to show (false for all); `separators`, whether to name groups in the menu;
+-- `restored`, whether Pi restored them from its session since its last send: they replace what the
+-- user removed from it before.
 -- Whether harpoon is there to show them in; nil if not asked, as there
 -- was nothing to show.
 function auto.set(state)
+	if state.restored then
+		S.dropped[channel] = nil
+	end
 	S.pis[channel] = {
 		notify = function(...)
 			remote.notify(...)

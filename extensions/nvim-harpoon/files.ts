@@ -1,4 +1,5 @@
-import { statSync } from 'node:fs';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 
 export const MODES = ['off', 'writes', 'reads', 'all'] as const;
 export type Mode = typeof MODES[number];
@@ -72,6 +73,19 @@ export function forget(state: State, gone: Iterable<string>) {
 /** Whether harpoon's list can hold `path`: its menu shows each item on one line, and fails on a newline,
  * leaving an empty menu that closing saves over the user's list. */
 export const listable = (path: string) => !path.includes('\n');
+
+/** `path` (absolute) as the disk spells it, on one that ignores case: each name as its directory
+ * lists it, so that one file has one spelling. Links are kept, not followed; as given if not there. */
+export function cased(path: string) {
+  try { if (realpathSync.native(path) === path) return path; } catch { return path; }
+  let out = '/';
+  for (const name of path.split('/').filter(Boolean)) {
+    let entries: string[] = [];
+    try { entries = readdirSync(out); } catch {}
+    out = join(out, entries.includes(name) ? name : entries.find(entry => entry.toLowerCase() === name.toLowerCase()) ?? name);
+  }
+  return out;
+}
 
 /** Whether `path` is a file. */
 export function isFile(path: string) {

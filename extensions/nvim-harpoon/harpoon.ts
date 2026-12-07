@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import {
-  KEEP, MODES, after, byRecency, empty, forget, isFile, listable, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
+  KEEP, MODES, after, byRecency, cased, empty, forget, isFile, listable, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
 } from './files.ts';
 
 const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
@@ -104,11 +104,13 @@ function agentDir() {
   return dir === '~' ? homedir() : dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir;
 }
 export const configPath = () => join(agentDir(), 'nvim-harpoon.json');
+// Its text, without a byte-order mark: some editors write one, and JSON.parse takes none.
+const configText = () => readFileSync(configPath(), 'utf8').replace(/^\uFEFF/, '');
 
 /** The settings in nvim-harpoon.json, the defaults for those it lacks or gets wrong; and what is wrong with it. */
 export function readConfig(): { config: Settings; problem?: string } {
   let text;
-  try { text = readFileSync(configPath(), 'utf8'); } catch { return { config: DEFAULTS }; }
+  try { text = configText(); } catch { return { config: DEFAULTS }; }
   let json: unknown;
   try { json = JSON.parse(text); } catch {}
   if (typeof json !== 'object' || json === null || Array.isArray(json)) {
@@ -117,6 +119,9 @@ export function readConfig(): { config: Settings; problem?: string } {
   const { valid, wrong } = settings(json as Record<string, unknown>);
   return { config: { ...DEFAULTS, ...valid }, ...wrong.length && { problem: `${configPath()}: ${wrong.join('; ')}` } };
 }
+
+// A path the agent gave, from `cwd`, `~` its home, spelled as the disk spells it.
+const located = (cwd: string, path: string) => cased(resolve(cwd, path.replace(/^~(?=\/|$)/, homedir())));
 
 /** A state saved in a session, if it is one: only its absolute paths, as Pi saves them. Times past
  * what a Date can hold are moved back together, the newest to now: from there, stamps one apart
@@ -284,7 +289,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     if (value !== 'reset' && parsed === undefined) return [`${name} takes ${SETTINGS[name].takes}`, false];
     if (where === 'config') {
       let json: Record<string, unknown> = {};
-      try { json = JSON.parse(readFileSync(configPath(), 'utf8')); } catch (error) {
+      try { json = JSON.parse(configText()); } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return [`${configPath()} is not JSON to change: fix it first`, false];
       }
       if (typeof json !== 'object' || json === null || Array.isArray(json)) return [`${configPath()} is not a JSON object to change: fix it first`, false];
@@ -368,7 +373,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     const path = (event.input as { path?: unknown })?.path;
     const touched = !event.isError && typeof path === 'string' && mode() !== 'off'
       && (['edit', 'write', 'read'] as string[]).includes(event.toolName)
-      ? resolve(ctx.cwd, path.replace(/^~(?=\/|$)/, homedir())) : undefined;
+      ? located(ctx.cwd, path) : undefined;
     let dirty = prune();
     if (touched && listable(touched) && isFile(touched)) {
       touch(event.toolName === 'read' ? state.reads : state.writes, touched);
@@ -414,7 +419,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       const at = new Map<string, number | undefined>();
       for (const spec of params.files ?? []) {
         const { file: path, line } = typeof spec === 'string' ? { file: spec, line: undefined } : spec;
-        at.set(resolve(ctx.cwd, path.replace(/^~(?=\/|$)/, homedir())), line);
+        at.set(located(ctx.cwd, path), line);
       }
       const asked = [...at.keys()];
       if (params.action !== 'list' && !asked.length) throw new Error(`${params.action} needs files`);

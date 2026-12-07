@@ -906,6 +906,35 @@ test('harpoon reloaded while Pi is attached: Pi\'s files go to the new one, and 
     return debug.getinfo(old.add, 'S').source:find('/harpoon/lua/harpoon/') ~= nil`), true);
 });
 
+test('a config file starting with a byte-order mark is read, and changed, as one without', { skip }, async () => {
+  const path = join(dir, 'agent', 'nvim-harpoon.json');
+  await writeFile(path, `\uFEFF${JSON.stringify({ pinnedLimit: 1 })}`);
+  after(() => rm(path, { force: true }));
+  const [a, b] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [b, a] });
+  await shows([value(b)]);
+  assert.equal(await p.run('nvim-harpoon-config', 'pinnedLimit 2'), `pinnedLimit 2, in ${path}`);
+  await shows([value(b), value(a)]);
+  await rm(path);
+});
+
+const caseless = existsSync(join(work, '..', 'WORK'));
+test('on a disk that ignores case, spellings differing only in case are one file: the user\'s stays theirs, Pi\'s shows once', { skip: skip || (!caseless && 'the disk is case-sensitive') }, async () => {
+  const x = (await file('case/Readme.md'), await file('case/Notes.md'));
+  // Not the disk's spelling, as harpoon may have from its data file: an edited buffer's name is the disk's.
+  await lua(`require('harpoon'):list():add({ value = 'case/readme.md', context = { row = 1, col = 0 } })`);
+  const p = await pi();
+  assert.match(await p.harpoon({ action: 'pin', files: ['case/README.md', 'CASE/notes.MD'] }),
+    /^Pinned case\/Notes\.md\nAlready in the user's own list, so not pinned: case\/Readme\.md\n/);
+  await p.result('read', { path: 'case/NOTES.md' });
+  await p.result('read', { path: 'case/readme.md' });
+  await shows(['case/readme.md', 'case/Notes.md']);
+  assert.equal(await p.harpoon({ action: 'unpin', files: ['case/notes.md'] }), 'Unpinned case/Notes.md\nPinned now: none');
+  await shows(['case/readme.md', 'case/Notes.md']);
+  assert.equal(x, join(work, 'case/Notes.md'));
+});
+
 // Last: should it fail, the stamps of the tests after it would be stuck too.
 test('times past what a Date can hold are moved back to now, in order: later pins go on top, and restore again', { skip }, async () => {
   const [a, b, c] = [await file(), await file(), await file()];

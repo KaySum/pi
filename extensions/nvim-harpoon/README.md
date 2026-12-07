@@ -18,10 +18,11 @@ have files with a dimmed line naming the group below (`── pinned ──`, `�
 above the first. It is only drawn, not in the list: numbers (`<leader>3`, the menu's own) count
 files alone, and nothing of it is saved. Elsewhere the list shows no separators.
 
-A file is in one group only: yours first, then pinned. Whatever you do to the list (`add`, the
-menu, removing), Pi's items go back to their groups below yours; moving one in the menu does not make
-it yours. Adding one of Pi's files (`<leader>H` in its buffer) does: it leaves Pi's groups and
-goes to the bottom of yours, as any file you add.
+A file is in one group only: yours first, then pinned. On a disk that ignores case, as macOS's does
+by default, names differing only in case are one file, shown as the disk spells it. Whatever you do
+to the list (`add`, the menu, removing), Pi's items go back to their groups below yours; moving one
+in the menu does not make it yours. Adding one of Pi's files (`<leader>H` in its buffer) does: it
+leaves Pi's groups and goes to the bottom of yours, as any file you add.
 
 Removing one of Pi's files takes it out of the list until Pi touches it again (reads or writes it, or
 pins it anew). Pi is told, once before it next thinks, when you remove or take a file it pinned, but

@@ -32,8 +32,29 @@ if not S then
 
 	-- A file's path, normalized (`.` and `..` resolved) as the file it is: `$NAME` in it is part of
 	-- its name, not the environment's.
+	-- On a disk that ignores case, each name as its directory lists it, so that one file has one
+	-- spelling, as Pi gives its own; links are kept, not followed.
 	local function identity(path)
-		return vim.fs.normalize(path, { expand_env = false })
+		path = vim.fs.normalize(path, { expand_env = false })
+		local real = vim.uv.fs_realpath(path)
+		if not real or real == path or path:sub(1, 1) ~= "/" then
+			return path
+		end
+		local out = ""
+		for name in path:gmatch("[^/]+") do
+			local found, scan = nil, vim.uv.fs_scandir(out == "" and "/" or out)
+			while scan and found ~= name do
+				local entry = vim.uv.fs_scandir_next(scan)
+				if not entry then
+					break
+				end
+				if entry == name or (not found and entry:lower() == name:lower()) then
+					found = entry
+				end
+			end
+			out = out .. "/" .. (found or name)
+		end
+		return out
 	end
 
 	-- Drop `path` from what each Pi had given until now, by that Pi's own clock: its stamps may run

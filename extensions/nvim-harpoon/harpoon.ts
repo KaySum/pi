@@ -236,8 +236,11 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // Each send resolves to why it failed, if it did.
   let sending: Promise<string | undefined> = Promise.resolve(undefined);
   let retry: ReturnType<typeof setTimeout> | undefined;
+  // Once the session is shut down, Pi retires this instance: reaching Pi then throws, and ends it.
+  let closed = false;
   function push() {
     sending = sending.then(async () => {
+      if (closed) return undefined;
       const remote = nvim();
       ui?.setStatus(STATUS, remote ? `harpoon:${mode()}` : undefined);
       if (!remote) return undefined;
@@ -255,6 +258,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         failure = undefined;
         restoresSent = restore;
       } catch (error) { failure = errorText(error); }
+      if (closed) return failure;
       if (failure) retry ??= setTimeout(() => { retry = undefined; void push(); }, RETRY_MS).unref();
       else if (ownedUnchecked) await yieldOwned(remote);
       return failure;
@@ -418,6 +422,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   pi.on('session_start', (_event, ctx) => restore(ctx));
   pi.on('session_tree', (_event, ctx) => restore(ctx));
   pi.on('session_shutdown', () => {
+    closed = true;
     clearTimeout(retry);
     save();
   });

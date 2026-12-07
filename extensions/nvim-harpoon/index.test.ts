@@ -53,8 +53,14 @@ async function pi(branch: Entry[] = []) {
   const notes: [string, string | undefined][] = [];
   const statuses: Record<string, string | undefined> = {};
   let active: string[] = [];
+  // As Pi does once a session is shut down: the instance is retired, and reaching Pi throws.
+  let retired = false;
+  const live = () => { if (retired) throw new Error('This extension ctx is stale after session replacement or reload'); };
   const api = {
-    events: { on: (channel: string, handler: (data: unknown) => void) => bus.on(channel, handler), emit: (channel: string, data: unknown) => bus.emit(channel, data) },
+    events: {
+      on: (channel: string, handler: (data: unknown) => void) => { live(); bus.on(channel, handler); },
+      emit: (channel: string, data: unknown) => { live(); bus.emit(channel, data); },
+    },
     on: (event: string, handler: () => void) => hooks.on(event, handler),
     registerTool: (tool: Tool & { name: string }) => { tools[tool.name] = tool; },
     getActiveTools: () => active,
@@ -78,7 +84,12 @@ async function pi(branch: Entry[] = []) {
   const run = async (name: string, args = '') => { await commands[name].handler(args, ctx); return notes.at(-1)![0]; };
   // What the agent is told as a run starts.
   const told = async () => ((await fire('before_agent_start')).find(Boolean) as { message?: { content: string } })?.message?.content;
-  const p = { nvim, branch, harpoon, run, result, told, fire, statuses, shutdown: () => fire('session_shutdown') };
+  const shutdown = async () => {
+    if (retired) return;
+    await fire('session_shutdown');
+    retired = true;
+  };
+  const p = { nvim, branch, harpoon, run, result, told, fire, statuses, shutdown };
   running.add(p);
   return p;
 }
@@ -692,6 +703,28 @@ test('an update the editor does not take is sent again on its own, once it can t
   assert.match(await p.harpoon({ action: 'unpin', files: [value(a)] }), /could not be updated \(timed out\)/);
   p.nvim.lua = original;
   await shows([]);
+});
+
+test('a session shut down while an update fails sends nothing more, and does not end Pi', { skip }, async () => {
+  const a = await file();
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(a)] });
+  const original = p.nvim.lua;
+  p.nvim.lua = async (code, args = [], options) => {
+    if (args[0] !== 'set') return original(code, args, options);
+    await delay(200);
+    throw new Error('timed out');
+  };
+  const crashes: unknown[] = [];
+  const crash = (error: unknown) => crashes.push(error);
+  process.on('unhandledRejection', crash);
+  after(() => process.off('unhandledRejection', crash));
+  const unpin = p.harpoon({ action: 'unpin', files: [value(a)] }).catch(() => {});
+  await delay(50);
+  await p.shutdown();
+  await unpin;
+  await delay(2500);
+  assert.deepEqual(crashes, []);
 });
 
 test('a file the user has, however spelled, is theirs: Pi\'s copy of it neither shows, nor takes a slot, nor moves their cursor', { skip }, async () => {

@@ -30,39 +30,50 @@ if not S then
 	end
 	S.menu_open = menu_open
 
-	-- A directory's names, read once a layout (S.listings, emptied as each starts); in lower case
-	-- (Unicode's, as Pi's), once a name is looked for so.
+	-- A directory's names, read once a layout (S.listings, emptied as each starts).
 	local function listing(dir)
 		local names = S.listings[dir]
 		if not names then
-			names = { exact = {} }
+			names = {}
 			local scan = vim.uv.fs_scandir(dir)
 			while scan do
 				local entry = vim.uv.fs_scandir_next(scan)
 				if not entry then
 					break
 				end
-				names.exact[entry] = true
+				names[entry] = true
 			end
 			S.listings[dir] = names
 		end
 		return names
 	end
 
-	-- `name` in `dir` as the directory lists it, on a disk that ignores case.
+	-- `name` in `dir` as the disk spells it, on a disk that ignores case: as listed, or else as the
+	-- disk resolves it (a link's as the entry that is it), not by our own folding of case, which
+	-- differs from the disk's.
 	local function spelled(dir, name)
 		local names = listing(dir)
-		if names.exact[name] then
+		if names[name] then
 			return name
 		end
-		if not names.folded then
-			names.folded = {}
-			for entry in pairs(names.exact) do
-				local folded = vim.fn.tolower(entry)
-				names.folded[folded] = names.folded[folded] or entry
+		local function path(entry)
+			return (dir == "/" and "" or dir) .. "/" .. entry
+		end
+		local stat = vim.uv.fs_lstat(path(name))
+		if not stat then
+			return name
+		end
+		if stat.type ~= "link" then
+			local real = vim.uv.fs_realpath(path(name))
+			return real and vim.fs.basename(real) or name
+		end
+		for entry in pairs(names) do
+			local other = vim.uv.fs_lstat(path(entry))
+			if other and other.ino == stat.ino and other.dev == stat.dev then
+				return entry
 			end
 		end
-		return names.folded[vim.fn.tolower(name)] or name
+		return name
 	end
 
 	-- A file's path, normalized (`.` and `..` resolved) as the file it is: `$NAME` in it is part of

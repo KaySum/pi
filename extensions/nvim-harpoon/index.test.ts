@@ -946,20 +946,22 @@ test('a session with far more entries than Pi keeps starts, its files gone or no
 });
 
 const caseless = existsSync(join(work, '..', 'WORK'));
-test('on a disk that ignores case, spellings differing only in case are one file: the user\'s stays theirs, Pi\'s shows once', { skip: skip || (!caseless && 'the disk is case-sensitive') }, async () => {
-  const x = (await file('case/Readme.md'), await file('case/Été.md'), await file('case/Notes.md'));
+test('on a disk that ignores case, spellings differing only in case are one file, as the disk has them: the user\'s stays theirs, Pi\'s shows once', { skip: skip || (!caseless && 'the disk is case-sensitive') }, async () => {
+  const x = (await file('case/Readme.md'), await file('case/Été.md'), await file('case/ΟΔΟΣ.md'), await file('case/ΟΔΟΣ2.md'), await file('case/Notes.md'));
+  await symlink('Notes.md', join(work, 'case/Link.md'));
+  await symlink('Readme.md', join(work, 'case/Mine.md'));
   // Not the disk's spelling, as harpoon may have from its data file: an edited buffer's name is the
-  // disk's, but for letters past ASCII.
+  // disk's, but for letters past ASCII. The disk folds Σ, σ and ς as one, as neither Lua nor JS does.
   await lua(`for _, value in ipairs({ ... }) do require('harpoon'):list():add({ value = value, context = { row = 1, col = 0 } }) end`,
-    'case/readme.md', 'case/été.md');
+    'case/readme.md', 'case/été.md', 'case/οδος.md', 'case/ΟΔΟΣ2.md', 'case/MINE.md');
   const p = await pi();
-  assert.match(await p.harpoon({ action: 'pin', files: ['case/README.md', 'CASE/notes.MD', 'case/Été.md'] }),
-    /^Pinned case\/Notes\.md\nAlready in the user's own list, so not pinned: case\/Readme\.md, case\/Été\.md\n/);
-  await p.result('read', { path: 'case/NOTES.md' });
-  await p.result('read', { path: 'case/readme.md' });
-  await shows(['case/readme.md', 'case/été.md', 'case/Notes.md']);
+  assert.match(await p.harpoon({ action: 'pin', files: ['case/README.md', 'CASE/notes.MD', 'case/Été.md', 'case/ΟΔΟΣ.md', 'case/οδοσ2.md'] }),
+    /^Pinned case\/Notes\.md\nAlready in the user's own list, so not pinned: case\/Readme\.md, case\/Été\.md, case\/ΟΔΟΣ\.md, case\/ΟΔΟΣ2\.md\n/);
+  const mine = ['case/readme.md', 'case/été.md', 'case/οδος.md', 'case/ΟΔΟΣ2.md', 'case/MINE.md'];
+  for (const path of ['case/NOTES.md', 'case/readme.md', 'case/mine.md', 'case/LINK.md']) await p.result('read', { path });
+  await shows([...mine, 'case/Notes.md', 'case/Link.md']);
   assert.equal(await p.harpoon({ action: 'unpin', files: ['case/notes.md'] }), 'Unpinned case/Notes.md\nPinned now: none');
-  await shows(['case/readme.md', 'case/été.md', 'case/Notes.md']);
+  await shows([...mine, 'case/Link.md', 'case/Notes.md']);
   assert.equal(x, join(work, 'case/Notes.md'));
 });
 

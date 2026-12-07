@@ -161,6 +161,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // Restores made, and the number when the editor last took a send: a restored state replaces what
   // the user removed from this Pi before, there too.
   let restores = 0, restoresSent = 0;
+  // Whether restored pins are yet to be checked against the user's own part of the list.
+  let ownedUnchecked = false;
   // The session's UI, for the status: `harpoon:<mode>` while Pi is attached.
   let ui: ExtensionContext['ui'] | undefined;
   const cwd = useCwd(pi);
@@ -197,15 +199,22 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     after(state);
     unsaved = false;
     facts = [];
-    void push().then(yieldOwned);
+    ownedUnchecked = true;
+    void push();
   }
 
   // Restored pins of files in the user's own part of the list go, as pinning one would not pin it.
-  async function yieldOwned() {
-    const remote = nvim(), session = state;
-    if (!remote || !Object.keys(state.pins).length) return;
+  // Checked once the editor answers: until then, again after each send it takes.
+  async function yieldOwned(remote: Remote) {
+    if (!Object.keys(state.pins).length) {
+      ownedUnchecked = false;
+      return;
+    }
+    const session = state;
     const laid = await call(remote, 'inspect').catch(() => undefined) as Layout | false | undefined;
-    if (!laid || state !== session) return;
+    if (laid === undefined || state !== session) return;
+    ownedUnchecked = false;
+    if (!laid) return;
     const yours = laid.slots.filter(slot => slot.group === 'user' && slot.path in state.pins).map(slot => slot.path);
     if (!yours.length) return;
     for (const path of yours) { delete state.pins[path]; delete state.lines[path]; }
@@ -243,6 +252,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         failure = undefined;
         restoresSent = restore;
       } catch (error) { failure = errorText(error); }
+      if (!failure && ownedUnchecked) await yieldOwned(remote);
       return failure;
     });
     return sending;
@@ -304,7 +314,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         await say([said, short], ok);
       } catch (error) { await say([errorText(error)], false); }
     });
-    void push().then(yieldOwned);
+    ownedUnchecked = true;
+    void push();
   });
   pi.events.on('nvim-remote:stopped', () => ui?.setStatus(STATUS, undefined));
 

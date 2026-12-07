@@ -501,6 +501,29 @@ test('going back in the tree to a point that pinned a file the user has taken as
   await shows([value(a)]);
 });
 
+test('a restored pin of the user\'s own file, the editor not answering at the restore: checked again at the next send, and Pi is told', { skip }, async () => {
+  const a = await file();
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(a)] });
+  await p.fire('agent_end');
+  const then = p.branch.length;
+  await add(a);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === 'Pinned now: none');
+  await p.told();
+  await p.fire('agent_end');
+  const lua = p.nvim.lua.bind(p.nvim);
+  let refused = 0;
+  p.nvim.lua = (async (code: string, args: unknown[] = [], ...rest: unknown[]) => {
+    if (args[0] === 'inspect' && !refused++) throw new Error('timed out');
+    return (lua as any)(code, args, ...rest);
+  }) as typeof p.nvim.lua;
+  p.branch.length = then;
+  await p.fire('session_tree');
+  await eventually(() => refused > 0);
+  assert.match(await p.told() ?? '', /in the user's own part of the harpoon list: no longer Pi's pins/);
+  assert.equal(await p.harpoon({ action: 'list' }), 'Pinned now: none');
+});
+
 test('the last Pi detaching with the menu open: closing the menu adds none of Pi\'s files, nor saves them', { skip }, async () => {
   const [a, mine] = [await file('must-never-save-pi.ts'), await file()];
   await add(mine);

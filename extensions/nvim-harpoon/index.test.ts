@@ -40,7 +40,7 @@ if (!skip) {
     require('harpoon'):setup({ settings = { save_on_toggle = true } })`, ...plugins);
 }
 
-type Tool = { execute(id: string, params: object, signal: undefined, onUpdate: undefined, ctx: object): Promise<{ content: { text: string }[] }> };
+type Tool = { execute(id: string, params: object, signal: AbortSignal | undefined, onUpdate: undefined, ctx: object): Promise<{ content: { text: string }[] }> };
 type Command = { handler(args: string, ctx: object): Promise<void> };
 type Entry = { type: string; customType?: string; data?: unknown };
 
@@ -74,7 +74,7 @@ async function pi(branch: Entry[] = []) {
   await fire('session_start');
   const nvim = await ready;
   const result = (toolName: string, input: object) => fire('tool_result', { toolName, input, isError: false });
-  const harpoon = async (params: object) => (await tools.nvim_harpoon.execute('1', params, undefined, undefined, ctx)).content[0].text;
+  const harpoon = async (params: object, signal?: AbortSignal) => (await tools.nvim_harpoon.execute('1', params, signal, undefined, ctx)).content[0].text;
   const run = async (name: string, args = '') => { await commands[name].handler(args, ctx); return notes.at(-1)![0]; };
   // What the agent is told as a run starts.
   const told = async () => ((await fire('before_agent_start')).find(Boolean) as { message?: { content: string } })?.message?.content;
@@ -924,6 +924,54 @@ test('a session with far more entries than Pi keeps starts, its files gone or no
   const reads = Object.fromEntries(Array.from({ length: 300_000 }, (_, i) => [`/nonexistent/r${i}`, i]));
   await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), reads: { ...reads, [kept]: Date.now() } } }]);
   await shows([value(kept)]);
+});
+
+// The editor answering `action` (inspect, set) only after `ms`.
+function slow(p: { nvim: Remote }, action: string, ms: number) {
+  const lua = p.nvim.lua.bind(p.nvim);
+  p.nvim.lua = (async (code: string, args: unknown[] = [], ...rest: unknown[]) => {
+    if (args[0] === action) await delay(ms);
+    return (lua as any)(code, args, ...rest);
+  }) as typeof p.nvim.lua;
+  return () => { p.nvim.lua = lua; };
+}
+
+test('a pin waiting on the editor when the session switches pins nothing, in either session', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.fire('before_agent_start');
+  const fast = slow(p, 'inspect', 300);
+  const pinning = p.harpoon({ action: 'pin', files: [x] });
+  await delay(50);
+  p.branch.splice(0, Infinity, { type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [y]: Date.now() } } });
+  await p.fire('session_start');
+  await assert.rejects(pinning, /The session changed while pinning: nothing was pinned/);
+  fast();
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
+  await shows([value(y)]);
+});
+
+test('a pin or unpin cancelled while the editor is slow stops waiting at once, saying what was done', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [y] });
+  let fast = slow(p, 'inspect', 5000);
+  let stop = new AbortController();
+  setTimeout(() => stop.abort(), 50);
+  let started = Date.now();
+  await assert.rejects(p.harpoon({ action: 'pin', files: [x] }, stop.signal), /^Error: Cancelled: nothing was pinned$/);
+  assert.ok(Date.now() - started < 1000);
+  fast();
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
+  fast = slow(p, 'set', 1500);
+  stop = new AbortController();
+  setTimeout(() => stop.abort(), 50);
+  started = Date.now();
+  await assert.rejects(p.harpoon({ action: 'unpin', files: [y] }, stop.signal),
+    new RegExp(`^Error: Cancelled while the editor was updated: unpinned ${value(y)} for Pi, gone from it once it can$`));
+  assert.ok(Date.now() - started < 1000);
+  fast();
+  await shows([]);
 });
 
 // Last: should it fail, the stamps of the tests after it would be stuck too.

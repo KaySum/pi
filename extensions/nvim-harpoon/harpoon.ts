@@ -243,6 +243,18 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     unsent ? `${what}: the editor's list could not be updated (${unsent})` : undefined;
 
   // The list as laid out now, once what this Pi gives is there.
+  // `promise`, unless `signal` aborts first: then no longer waited for, failing with `said`. What was
+  // asked of the editor may still finish there.
+  function unlessAborted<T>(signal: AbortSignal | undefined, promise: Promise<T>, said: () => string) {
+    if (!signal) return promise;
+    return new Promise<T>((resolve, reject) => {
+      const stop = () => reject(new Error(said()));
+      if (signal.aborted) return stop();
+      signal.addEventListener('abort', stop, { once: true });
+      promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+    });
+  }
+
   async function layout(remote: Remote): Promise<Layout | undefined> {
     await push();
     const laid = await call(remote, 'inspect');
@@ -416,7 +428,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     ],
     executionMode: 'sequential',
     parameters,
-    async execute(_id, raw, _signal, _onUpdate, ctx) {
+    async execute(_id, raw, signal, _onUpdate, ctx) {
+      // The session's state: one switched to while the editor is waited for is not this call's.
+      const session = state;
       const params = raw as { action: 'pin' | 'unpin' | 'list'; files?: (string | { file: string; line?: number })[] };
       const remote = nvim();
       if (!remote) throw new Error('Pi is not attached to Neovim');
@@ -433,13 +447,16 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         const unlistable = asked.filter(path => !listable(path)), listed = asked.filter(listable);
         const missing = listed.filter(path => !isFile(path)), found = listed.filter(path => isFile(path));
         // The user's own first: pinning one would only take the place of another pin.
-        const laid = await layout(remote);
+        const laid = await unlessAborted(signal, layout(remote), () => 'Cancelled: nothing was pinned');
+        if (state !== session) throw new Error('The session changed while pinning: nothing was pinned');
         if (laid === undefined) throw new Error(harpoon === false ? 'harpoon is not installed in Neovim' : failure ?? 'harpoon is not in use');
         const yours = new Set(laid.slots.filter(slot => slot.group === 'user').map(slot => slot.path));
         const theirs = found.filter(path => yours.has(path)), done = found.filter(path => !yours.has(path));
         // The first asked, newest: on top.
         for (const path of done.toReversed()) pin(state, path, at.get(path));
-        const unsent = done.length ? await commit() : undefined;
+        const unsent = done.length
+          ? await unlessAborted(signal, commit(), () => `Cancelled while the editor was updated: pinned ${pinsSaid(done)} for Pi, shown once it can`)
+          : undefined;
         if (done.length) lines.push(`Pinned ${pinsSaid(done)}${unsentSaid(unsent, 'it shows them once it can')}`);
         if (theirs.length) lines.push(`Already in the user's own list, so not pinned: ${files(theirs)}`);
         if (missing.length) lines.push(`No such file: ${files(missing)}`);
@@ -447,7 +464,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       } else if (params.action === 'unpin') {
         const was = asked.filter(path => path in state.pins);
         for (const path of was) { delete state.pins[path]; delete state.lines[path]; }
-        const unsent = was.length ? await commit() : undefined;
+        const unsent = was.length
+          ? await unlessAborted(signal, commit(), () => `Cancelled while the editor was updated: unpinned ${files(was)} for Pi, gone from it once it can`)
+          : undefined;
         if (was.length) lines.push(`Unpinned ${files(was)}${unsentSaid(unsent, 'they go from it once it can')}`);
         const not = asked.filter(path => !was.includes(path));
         if (not.length) lines.push(`Not pinned: ${files(not)}`);

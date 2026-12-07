@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
@@ -118,16 +118,22 @@ export function readConfig(): { config: Settings; problem?: string } {
   return { config: { ...DEFAULTS, ...valid }, ...wrong.length && { problem: `${configPath()}: ${wrong.join('; ')}` } };
 }
 
-/** A state saved in a session, if it is one. */
+/** A state saved in a session, if it is one: only its absolute paths, as Pi saves them. Times past
+ * what a Date can hold are moved back together, the newest to now: from there, stamps one apart
+ * would soon be the same number. */
 function restored(data: unknown): State | undefined {
   const saved = data as Partial<State> | undefined;
-  // Times a Date can hold: far past them, stamps one apart would be the same number, unordered.
   const times = (value: unknown) => typeof value === 'object' && value !== null
-    && Object.values(value).every(time => typeof time === 'number' && Math.abs(time) <= 8.64e15);
+    && Object.values(value).every(time => typeof time === 'number');
   if (!saved || !times(saved.reads) || !times(saved.writes) || !times(saved.pins)) return undefined;
+  const sets = [saved.reads!, saved.writes!, saved.pins!];
+  const newest = Math.max(...sets.flatMap(Object.values));
+  const shift = newest > 8.64e15 ? Date.now() - newest : 0;
+  const [reads, writes, pins] = sets.map(times => Object.fromEntries(Object.entries(times)
+    .filter(([path]) => isAbsolute(path)).map(([path, time]) => [path, time + shift])));
   const changed = typeof saved.settings === 'object' && saved.settings !== null ? settings(saved.settings).valid : {};
-  const lines = Object.fromEntries(Object.entries(saved.lines ?? {}).filter(([path, line]) => path in saved.pins! && Number.isInteger(line) && line > 0));
-  return { settings: changed, reads: { ...saved.reads }, writes: { ...saved.writes }, pins: { ...saved.pins }, lines };
+  const lines = Object.fromEntries(Object.entries(saved.lines ?? {}).filter(([path, line]) => path in pins && Number.isInteger(line) && line > 0));
+  return { settings: changed, reads, writes, pins, lines };
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -147,7 +153,11 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   const cwd = useCwd(pi);
   const current = (): Settings => ({ ...config, ...state.settings });
   const mode = () => current().mode;
-  const file = (path: string) => relative(cwd(), path).startsWith('..') ? path : relative(cwd(), path);
+  // A file as said: from the directory if under it; quoted if it has a newline, to stay one item.
+  const file = (path: string) => {
+    const said = relative(cwd(), path).startsWith('..') ? path : relative(cwd(), path);
+    return listable(said) ? said : JSON.stringify(said);
+  };
   const files = (list: string[]) => list.map(file).join(', ');
   // Pins, as said: each with its line, if it has one.
   const pinsSaid = (list: string[]) => list.map(path => path in state.lines ? `${file(path)}:${state.lines[path]}` : file(path)).join(', ');
@@ -423,7 +433,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         if (done.length) lines.push(`Pinned ${pinsSaid(done)}${unsentSaid(unsent, 'it shows them once it can')}`);
         if (theirs.length) lines.push(`Already in the user's own list, so not pinned: ${files(theirs)}`);
         if (missing.length) lines.push(`No such file: ${files(missing)}`);
-        if (unlistable.length) lines.push(`Not pinned, as harpoon cannot list a name with a newline: ${unlistable.map(path => JSON.stringify(file(path))).join(', ')}`);
+        if (unlistable.length) lines.push(`Not pinned, as harpoon cannot list a name with a newline: ${files(unlistable)}`);
       } else if (params.action === 'unpin') {
         const was = asked.filter(path => path in state.pins);
         for (const path of was) { delete state.pins[path]; delete state.lines[path]; }

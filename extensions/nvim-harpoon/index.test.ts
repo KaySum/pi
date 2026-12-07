@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { launch } from '../nvim-service/service.mjs';
@@ -875,10 +875,18 @@ test('a file with a newline in its name, which harpoon cannot list, is neither t
   await p.result('read', { path: read });
   assert.equal(await p.harpoon({ action: 'pin', files: [asked] }),
     'Not pinned, as harpoon cannot list a name with a newline: "c\\nd.ts"\nPinned now: none');
+  assert.equal(await p.harpoon({ action: 'unpin', files: [asked] }), 'Not pinned: "c\\nd.ts"\nPinned now: none');
   await shows(['mine.ts']);
   await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list()); h.ui:toggle_quick_menu()`);
   await shows(['mine.ts']);
   assert.match(await saved(), /mine\.ts/);
+});
+
+test('a saved path that is not absolute, not one Pi saves, is not restored, though a file by it is here', { skip }, async () => {
+  const [here, x] = [await file(), await file()];
+  const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [relative(process.cwd(), here)]: Date.now(), [x]: Date.now() - 1 } } }]);
+  await shows([value(x)]);
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(x)}`);
 });
 
 test('harpoon reloaded while Pi is attached: Pi\'s files go to the new one, and the old one is let go', { skip }, async () => {
@@ -899,10 +907,15 @@ test('harpoon reloaded while Pi is attached: Pi\'s files go to the new one, and 
 });
 
 // Last: should it fail, the stamps of the tests after it would be stuck too.
-test('a restored time past what a Date can hold is no state: later pins still go newest first', { skip }, async () => {
+test('times past what a Date can hold are moved back to now, in order: later pins go on top, and restore again', { skip }, async () => {
   const [a, b, c] = [await file(), await file(), await file()];
   const p = await pi([{ type: 'custom', customType: 'nvim-harpoon', data: { ...empty(), pins: { [a]: 2 ** 53 } } }]);
   await p.harpoon({ action: 'pin', files: [b] });
   await p.harpoon({ action: 'pin', files: [c] });
-  await shows([value(c), value(b)]);
+  await shows([value(c), value(b), value(a)]);
+  await p.shutdown();
+  p.nvim.close();
+  running.delete(p);
+  await pi(p.branch);
+  await shows([value(c), value(b), value(a)]);
 });

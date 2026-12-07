@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import {
-  KEEP, MODES, after, byRecency, cased, empty, forget, isFile, listable, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
+  KEEP, MODES, after, byRecency, empty, forget, isFile, listable, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
 } from './files.ts';
 
 const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
@@ -120,8 +120,8 @@ export function readConfig(): { config: Settings; problem?: string } {
   return { config: { ...DEFAULTS, ...valid }, ...wrong.length && { problem: `${configPath()}: ${wrong.join('; ')}` } };
 }
 
-// A path the agent gave, from `cwd`, `~` its home, spelled as the disk spells it.
-const located = (cwd: string, path: string) => cased(resolve(cwd, path.replace(/^~(?=\/|$)/, homedir())));
+// A path the agent gave, from `cwd`, `~` its home.
+const located = (cwd: string, path: string) => resolve(cwd, path.replace(/^~(?=\/|$)/, homedir()));
 
 /** A state saved in a session, if it is one: only its absolute paths, as Pi saves them. Times past
  * what a Date can hold are given again after all others, in their order: past them, stamps one apart

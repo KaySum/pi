@@ -1,5 +1,4 @@
-import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { statSync } from 'node:fs';
 
 export const MODES = ['off', 'writes', 'reads', 'all'] as const;
 export type Mode = typeof MODES[number];
@@ -73,31 +72,6 @@ export function forget(state: State, gone: Iterable<string>) {
 /** Whether harpoon's list can hold `path`: its menu shows each item on one line, and fails on a newline,
  * leaving an empty menu that closing saves over the user's list. */
 export const listable = (path: string) => !path.includes('\n');
-
-/** `path` (absolute) as the disk spells it, on one that ignores case, so that one file has one
- * spelling: each name as the disk resolves it, not by our own folding of case, which differs from
- * the disk's. Links are kept, not followed; as given if not there. */
-export function cased(path: string) {
-  try { if (realpathSync.native(path) === path) return path; } catch { return path; }
-  let out = '/';
-  for (const name of path.split('/').filter(Boolean)) out = join(out, spelled(out, name));
-  return out;
-}
-
-// A name in `dir` as the disk spells it: a link's as the entry that is it, anything else's as its
-// real path ends. Only a link's directory is read.
-function spelled(dir: string, name: string) {
-  try {
-    const path = join(dir, name), stat = lstatSync(path);
-    if (!stat.isSymbolicLink()) return basename(realpathSync.native(path));
-    const entries = readdirSync(dir);
-    if (entries.includes(name)) return name;
-    return entries.find(entry => {
-      const other = lstatSync(join(dir, entry), { throwIfNoEntry: false });
-      return other?.ino === stat.ino && other.dev === stat.dev;
-    }) ?? name;
-  } catch { return name; }
-}
 
 /** Whether `path` is a file. */
 export function isFile(path: string) {

@@ -21,7 +21,7 @@ if not S then
 	-- took it: its entries no newer stay out. Each Pi's own, as each has its own clock.
 	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
 	-- All of it goes with the last Pi: nothing is kept for one to come.
-	S = { pis = {}, managed = {}, dropped = {}, jumped = {}, listings = {} }
+	S = { pis = {}, managed = {}, dropped = {}, jumped = {} }
 	package.loaded[KEY] = S
 
 	local function menu_open()
@@ -30,67 +30,10 @@ if not S then
 	end
 	S.menu_open = menu_open
 
-	-- A directory's names, read once a layout (S.listings, emptied as each starts).
-	local function listing(dir)
-		local names = S.listings[dir]
-		if not names then
-			names = {}
-			local scan = vim.uv.fs_scandir(dir)
-			while scan do
-				local entry = vim.uv.fs_scandir_next(scan)
-				if not entry then
-					break
-				end
-				names[entry] = true
-			end
-			S.listings[dir] = names
-		end
-		return names
-	end
-
-	-- `name` in `dir` as the disk spells it, on a disk that ignores case: as listed, or else as the
-	-- disk resolves it (a link's as the entry that is it), not by our own folding of case, which
-	-- differs from the disk's.
-	local function spelled(dir, name)
-		local names = listing(dir)
-		if names[name] then
-			return name
-		end
-		local function path(entry)
-			return (dir == "/" and "" or dir) .. "/" .. entry
-		end
-		local stat = vim.uv.fs_lstat(path(name))
-		if not stat then
-			return name
-		end
-		if stat.type ~= "link" then
-			local real = vim.uv.fs_realpath(path(name))
-			return real and vim.fs.basename(real) or name
-		end
-		for entry in pairs(names) do
-			local other = vim.uv.fs_lstat(path(entry))
-			if other and other.ino == stat.ino and other.dev == stat.dev then
-				return entry
-			end
-		end
-		return name
-	end
-
 	-- A file's path, normalized (`.` and `..` resolved) as the file it is: `$NAME` in it is part of
-	-- its name, not the environment's.
-	-- On a disk that ignores case, each name as its directory lists it, so that one file has one
-	-- spelling, as Pi gives its own; links are kept, not followed.
+	-- its name, not the environment's. Spelled as given: another case is another path.
 	local function identity(path)
-		path = vim.fs.normalize(path, { expand_env = false })
-		local real = vim.uv.fs_realpath(path)
-		if not real or real == path or path:sub(1, 1) ~= "/" then
-			return path
-		end
-		local out = ""
-		for name in path:gmatch("[^/]+") do
-			out = out .. "/" .. spelled(out == "" and "/" or out, name)
-		end
-		return out
+		return vim.fs.normalize(path, { expand_env = false })
 	end
 
 	-- Drop `path` from what each Pi had given until now, by that Pi's own clock: its stamps may run
@@ -237,7 +180,7 @@ if not S then
 	end
 
 	function S.reconcile()
-		S.scheduled, S.listings = false, {}
+		S.scheduled = false
 		if not S.harpoon or menu_open() then
 			-- The menu's edits arrive with its save; its closing brings this back.
 			return

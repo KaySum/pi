@@ -454,9 +454,11 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     const text = tell();
     return text ? { message: { customType: TYPE, content: text, display: true } } : undefined;
   });
+  // At every turn's end, not only after tool calls: a queued message, or a retry after a provider
+  // error, has the model think again with no prompt, so no before_agent_start.
   pi.on('turn_end', event => {
     save();
-    const text = event.toolResults.length ? tell() : undefined;
+    const text = tell();
     return text ? { entries: [...event.entries, { type: 'custom_message', customType: TYPE, content: text, display: true }] } : undefined;
   });
 

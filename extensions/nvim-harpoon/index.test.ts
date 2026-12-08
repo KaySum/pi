@@ -217,6 +217,17 @@ test('a tracked file the user removes comes back when Pi touches it again', { sk
   await shows([value(a)]);
 });
 
+test('a removal is told at the end of a turn with no tool calls, as a queued message or a retry thinks again with no prompt', { skip }, async () => {
+  const x = await file();
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x)] });
+  await remove(x);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === 'Pinned now: none');
+  const [ended] = await p.fire('turn_end', { toolResults: [], entries: [] }) as { entries: { content: string }[] }[];
+  assert.match(ended?.entries.at(-1)?.content ?? '', /the user removed .+ from their harpoon list/);
+  assert.equal(await p.told(), undefined);
+});
+
 test('pins go between the user\'s files and tracked ones; the agent is told the user removed one', { skip }, async () => {
   const [a, b, c, mine] = [await file(), await file(), await file(), await file()];
   await add(mine);

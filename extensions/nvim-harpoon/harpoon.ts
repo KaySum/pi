@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
@@ -19,7 +20,7 @@ const MAX_LIMIT = KEEP;
 const RETRY_MS = 2000;
 // A save (renaming the file to a backup first) or a checkout rewrites a file by removing it, so one
 // look can miss a file that is there. A missing file is hidden once still missing RECHECK_MS after
-// it was first, and forgotten once still missing GONE_MS after.
+// it was first, looked at every RECHECK_MS while hidden, and forgotten once still missing GONE_MS after.
 const RECHECK_MS = 150;
 const GONE_MS = 1000;
 
@@ -257,8 +258,10 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     forget(state, gone);
     clearTimeout(recheck);
     if (still.size) {
-      // Soon after a file is first missed, to hide it if a save is not why; then once it would be gone.
-      const due = [...still.values()].reduce((first, since) => Math.min(first, since + (now - since < RECHECK_MS ? RECHECK_MS : GONE_MS)), Infinity);
+      // Soon after a file is first missed, to hide it if a save is not why; then often, to show it
+      // again soon if it is back, till it would be gone.
+      const next = (since: number) => now - since < RECHECK_MS ? since + RECHECK_MS : Math.min(now + RECHECK_MS, since + GONE_MS);
+      const due = [...still.values()].reduce((first, since) => Math.min(first, next(since)), Infinity);
       // Looked at here, not in a send: one waiting on a busy editor would hold it up.
       recheck = setTimeout(() => { if (prune()) changed(); }, due - now).unref();
     }
@@ -529,7 +532,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       const lines: string[] = [];
       if (params.action === 'pin') {
         const unlistable = asked.filter(path => !listable(path)), listed = asked.filter(listable);
-        const missing = listed.filter(path => !isFile(path)), found = listed.filter(path => isFile(path));
+        // A file missed is looked at once more, a moment later: a save may have had it away.
+        const there = await Promise.all(listed.map(async path => isFile(path) || (await delay(RECHECK_MS), isFile(path))));
+        const missing = listed.filter((_, i) => !there[i]), found = listed.filter((_, i) => there[i]);
         // The user's own first: pinning one would only take the place of another pin.
         const laid = await unlessAborted(signal, layout(remote), () => 'Cancelled: nothing was pinned');
         if (state !== session) throw new Error('The session changed while pinning: nothing was pinned');

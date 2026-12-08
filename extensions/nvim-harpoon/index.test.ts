@@ -410,6 +410,30 @@ test('a deleted pin leaves the list and Pi\'s pins within a moment, with nothing
   assert.equal(await p.told(), undefined);
 });
 
+test('a hidden pin whose file is back shows again within a moment, with nothing more asked', { skip }, async () => {
+  const x = await file();
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x)] });
+  await rename(x, `${x}~`);
+  await p.result('bash', { command: 'true' });
+  await eventually(async () => (await list()).length === 0, 500);
+  await rename(`${x}~`, x);
+  const started = Date.now();
+  await eventually(async () => (await list()).length === 1, 1000);
+  assert.ok(Date.now() - started < 400, `took ${Date.now() - started} ms`);
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(x)}`);
+  assert.equal(await p.told(), undefined);
+});
+
+test('a pin of a file away for an instant, as a save has it, is pinned, not said missing', { skip }, async () => {
+  const x = await file();
+  const p = await pi();
+  await rename(x, `${x}~`);
+  setTimeout(() => void rename(`${x}~`, x), 50);
+  assert.match(await p.harpoon({ action: 'pin', files: [value(x)] }), new RegExp(`^Pinned ${value(x).replace('.', '\\.')}\\n`));
+  await shows([value(x)]);
+});
+
 test('files deleted or moved go from the list, moved ones not followed', { skip }, async () => {
   const [a, b, c] = [await file('src/a.ts'), await file('src/b.ts'), await file('c.ts')];
   const p = await pi();

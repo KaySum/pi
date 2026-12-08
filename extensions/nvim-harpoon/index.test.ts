@@ -36,8 +36,10 @@ after(() => editor.close());
 const lua = (code: string, ...args: unknown[]): Promise<any> => editor.request('nvim_exec_lua', [code, args]);
 assert.equal(await lua(`return vim.fn.stdpath('data')`), join(dir, 'data', 'nvim'));
 if (!skip) {
+  // Keyed as harpoon's default, by directory, unless a test changes the key with no event, as a
+  // branch checked out outside Neovim does to lists keyed by branch.
   await lua(`for _, dir in ipairs({ ... }) do vim.opt.rtp:prepend(dir) end
-    require('harpoon'):setup({ settings = { save_on_toggle = true } })`, ...plugins);
+    require('harpoon'):setup({ settings = { save_on_toggle = true, key = function() return vim.uv.cwd() .. (vim.g.harpoon_test_key or '') end } })`, ...plugins);
 }
 
 type Tool = { execute(id: string, params: object, signal: AbortSignal | undefined, onUpdate: undefined, ctx: object): Promise<{ content: { text: string }[] }> };
@@ -226,6 +228,21 @@ test('a removal is told at the end of a turn with no tool calls, as a queued mes
   const [ended] = await p.fire('turn_end', { toolResults: [], entries: [] }) as { entries: { content: string }[] }[];
   assert.match(ended?.entries.at(-1)?.content ?? '', /the user removed .+ from their harpoon list/);
   assert.equal(await p.told(), undefined);
+});
+
+test('a list handed out under a key changed with no event, as by a branch checked out outside Neovim, has Pi\'s items at once, and adding one is a take', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await shows([value(x), value(y)]);
+  // The key changes, then the user's menu or mapping asks for the list straight away.
+  assert.deepEqual(await lua(`vim.g.harpoon_test_key = '@feature'
+    return vim.tbl_map(function(item) return item.value end, require('harpoon'):list().items)`), [value(x), value(y)]);
+  await lua(`require('harpoon'):list():add({ value = ..., context = { row = 1, col = 0 } })`, value(x));
+  assert.match(await eventually(() => p.told()), /the user added .+ to their own part of the harpoon list/);
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
+  await shows([value(x), value(y)]);
+  await lua(`require('harpoon'):list():clear(); vim.g.harpoon_test_key = nil`);
 });
 
 test('a removal made while Pi is idle, the session ending before the next prompt: the session it continues in tells it, once', { skip }, async () => {

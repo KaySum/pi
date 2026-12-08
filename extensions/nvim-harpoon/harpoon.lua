@@ -179,7 +179,8 @@ if not S then
 		end
 	end
 
-	function S.reconcile()
+	-- `given`: the list harpoon is handing out, if not yet its own to ask for.
+	function S.reconcile(given)
 		S.scheduled = false
 		if not S.harpoon or menu_open() then
 			-- The menu's edits arrive with its save; its closing brings this back.
@@ -191,7 +192,7 @@ if not S then
 			S.unpatch()
 			return
 		end
-		local list = S.harpoon:list()
+		local list = given or S.harpoon:list()
 		local root = list.config.get_root_dir()
 		if list ~= S.list then
 			-- Another list (the user changed directory): Pi's items leave the old one, unannounced,
@@ -393,11 +394,21 @@ if not S then
 		local schedule = function()
 			S.schedule()
 		end
+		-- harpoon handing out another list than the one laid out, as when its key changed with no
+		-- event of ours (a branch checked out outside Neovim): laid out before it is used, so that
+		-- its menu shows Pi's items, and adding one is taking it.
+		local function handed(list)
+			if list ~= S.list and next(S.pis) and list.name == require("harpoon.config").DEFAULT_LIST then
+				S.reconcile(list)
+			end
+		end
 		local listener = {
 			ADD = schedule,
 			REMOVE = schedule,
 			REORDER = schedule,
 			LIST_CHANGE = schedule,
+			LIST_READ = handed,
+			LIST_CREATED = handed,
 			UI_CREATE = decorate,
 			NAVIGATE = landed,
 			REPLACE = function(event)

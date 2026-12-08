@@ -271,14 +271,17 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   const present = (times: Times) => Object.fromEntries(Object.entries(times).filter(([path]) => !hidden.has(path)));
   const visible = (): State => hidden.size ? { ...state, reads: present(state.reads), writes: present(state.writes), pins: present(state.pins) } : state;
 
-  // What this Pi gives the editor, sent in order: each send reads the state as it is then.
-  // Each send resolves to why it failed, if it did.
+  // What this Pi gives the editor, sent in order: each send reads the state as it is then, so a
+  // change made while one waits to start goes with that one. Each resolves to why it failed, if it did.
   let sending: Promise<string | undefined> = Promise.resolve(undefined);
+  let waiting: Promise<string | undefined> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   // Once the session is shut down, Pi retires this instance: reaching Pi then throws, and ends it.
   let closed = false;
   function push() {
-    sending = sending.then(async () => {
+    if (waiting) return waiting;
+    waiting = sending = sending.then(async () => {
+      waiting = undefined;
       if (closed) return undefined;
       const remote = nvim();
       ui?.setStatus(STATUS, remote ? `harpoon:${mode()}` : undefined);

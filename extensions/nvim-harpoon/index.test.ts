@@ -853,6 +853,22 @@ test('an update the editor does not take is sent again on its own, once it can t
   await shows([]);
 });
 
+test('a burst of changes while the editor is slow goes in a few sends, the last with all of them', { skip }, async () => {
+  const reads = [await file(), await file(), await file(), await file(), await file(), await file()];
+  const p = await pi();
+  const original = p.nvim.lua;
+  let sets = 0;
+  p.nvim.lua = async (code, args = [], options) => {
+    if (args[0] === 'set') { sets++; await delay(100); }
+    return original(code, args, options);
+  };
+  for (const path of reads) await p.result('read', { path });
+  await p.told();
+  p.nvim.lua = original;
+  assert.ok(sets <= 3, `${sets} sends`);
+  await shows(reads.map(value).reverse());
+});
+
 test('a session shut down while an update fails sends nothing more, and does not end Pi', { skip }, async () => {
   const a = await file();
   const p = await pi();

@@ -245,6 +245,35 @@ test('a list handed out under a key changed with no event, as by a branch checke
   await lua(`require('harpoon'):list():clear(); vim.g.harpoon_test_key = nil`);
 });
 
+test('a layout failing as harpoon hands out a list leaves the user\'s key working, shows the error, and the next layout lays it out', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await shows([value(x), value(y)]);
+  // The layout fails twice, before it knows the list: as harpoon hands it out, then in the
+  // scheduled one. Lists made from here on copy the failing root.
+  await lua(`vim.v.errmsg = ''
+    local default = require('harpoon').config.default
+    local original, calls = default.get_root_dir, 0
+    default.get_root_dir = function(...)
+      calls = calls + 1
+      if calls <= 2 then error('layout failed') end
+      return original(...)
+    end
+    _G.restore_root = function() default.get_root_dir = original end`);
+  try {
+    // A key of its own: a list harpoon already has keeps the root it was made with.
+    assert.deepEqual(await lua(`vim.g.harpoon_test_key = '@failing'
+      return vim.tbl_map(function(item) return item.value end, require('harpoon'):list().items)`), []);
+    await eventually(async () => (await lua(`return vim.v.errmsg`) as string).includes('layout failed'));
+    await p.fire('before_agent_start');
+    await shows([value(x), value(y)]);
+  } finally {
+    await lua(`_G.restore_root(); _G.restore_root = nil
+      require('harpoon'):list():clear(); vim.g.harpoon_test_key = nil`);
+  }
+});
+
 test('a removal made while Pi is idle, the session ending before the next prompt: the session it continues in tells it, once', { skip }, async () => {
   const [x, y] = [await file(), await file()];
   const p = await pi();

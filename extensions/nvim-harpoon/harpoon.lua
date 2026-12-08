@@ -20,6 +20,7 @@ if not S then
 	-- dropped: by channel, then path, the newest time that Pi had given it when the user removed or
 	-- took it: its entries no newer stay out. Each Pi's own, as each has its own clock.
 	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
+	-- failed: a list whose layout failed as harpoon handed it out: left to the scheduled one.
 	-- All of it goes with the last Pi: nothing is kept for one to come.
 	S = { pis = {}, managed = {}, dropped = {}, jumped = {} }
 	package.loaded[KEY] = S
@@ -261,7 +262,7 @@ if not S then
 			end
 		end
 		list.items, list._length = items, n
-		S.managed, S.users, S.root = managed, users, root
+		S.managed, S.users, S.root, S.failed = managed, users, root, nil
 	end
 
 	function S.schedule()
@@ -398,8 +399,17 @@ if not S then
 		-- event of ours (a branch checked out outside Neovim): laid out before it is used, so that
 		-- its menu shows Pi's items, and adding one is taking it.
 		local function handed(list)
-			if list ~= S.list and next(S.pis) and list.name == require("harpoon.config").DEFAULT_LIST then
-				S.reconcile(list)
+			if list == S.list or list == S.failed or not next(S.pis) then
+				return
+			end
+			if list.name ~= require("harpoon.config").DEFAULT_LIST then
+				return
+			end
+			-- Failing here would fail the user's harpoon key, and again at each: once, left to the
+			-- scheduled layout, which shows the error.
+			if not pcall(S.reconcile, list) then
+				S.failed = list
+				S.schedule()
 			end
 		end
 		local listener = {

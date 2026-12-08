@@ -195,14 +195,17 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     ui = ctx.ui;
     ({ config, problem } = readConfig());
     if (problem) ctx.ui.notify(problem, 'warning');
-    const saved = ctx.sessionManager.getBranch()
-      .filter(entry => entry.type === 'custom' && entry.customType === TYPE).at(-1) as { data?: unknown } | undefined;
+    const branch = ctx.sessionManager.getBranch();
+    const at = branch.findLastIndex(entry => entry.type === 'custom' && entry.customType === TYPE);
+    const saved = branch[at] as { data?: unknown } | undefined;
+    // Facts saved untold, unless told since: a Pi killed before it saved again leaves both.
+    const told = branch.slice(at + 1).some(entry => entry.type === 'custom_message' && entry.customType === TYPE);
     state = restored(saved?.data) ?? empty();
     restores++;
     after(state);
     unsaved = false;
     const untold = (saved?.data as { facts?: unknown } | undefined)?.facts;
-    facts = Array.isArray(untold) ? untold.filter(fact => typeof fact === 'string') : [];
+    facts = Array.isArray(untold) && !told ? untold.filter(fact => typeof fact === 'string') : [];
     ownedUnchecked = true;
     void push();
   }

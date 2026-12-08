@@ -244,6 +244,23 @@ test('a removal made while Pi is idle, the session ending before the next prompt
   assert.equal(await r.told(), undefined);
 });
 
+test('a removal saved untold, told, then Pi killed before it saved again: the session it continues in does not tell it twice', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await p.fire('agent_end');
+  await remove(x);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`);
+  await p.shutdown();
+  const q = await pi(p.branch);
+  const told = await q.told();
+  assert.match(told ?? '', /the user removed/);
+  // As Pi keeps the telling in the session; then killed, so nothing more is saved.
+  p.branch.push({ type: 'custom_message', customType: 'nvim-harpoon' });
+  const r = await pi(p.branch.slice());
+  assert.equal(await r.told(), undefined);
+});
+
 test('pins go between the user\'s files and tracked ones; the agent is told the user removed one', { skip }, async () => {
   const [a, b, c, mine] = [await file(), await file(), await file(), await file()];
   await add(mine);

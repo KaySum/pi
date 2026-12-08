@@ -376,6 +376,40 @@ test('menu edits: the user\'s order is kept, Pi\'s items stay in their groups, l
   assert.match(await eventually(() => p.told()), new RegExp(`removed ${value(b)}`));
 });
 
+test('a pinned file missing for an instant, as a save or a checkout rewrites it, stays pinned and listed throughout, untold', { skip }, async () => {
+  const [a, x] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(a)] });
+  await shows([value(x), value(a)]);
+  // As Neovim's default save does: the file renamed to a backup, a new one written.
+  await rename(x, `${x}~`);
+  await p.result('bash', { command: 'true' });
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(x)}, ${value(a)}`);
+  assert.deepEqual(await list(), [value(x), value(a)]);
+  await rename(`${x}~`, x);
+  await delay(1200);
+  assert.deepEqual(await list(), [value(x), value(a)]);
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(x)}, ${value(a)}`);
+  assert.equal(await p.told(), undefined);
+});
+
+test('a deleted pin leaves the list and Pi\'s pins within a moment, with nothing more asked, and does not come back with the file', { skip }, async () => {
+  const x = await file();
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x)] });
+  await rm(x);
+  await p.result('bash', { command: 'true' });
+  const started = Date.now();
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === 'Pinned now: none', 500);
+  await eventually(async () => (await list()).length === 0, 500);
+  assert.ok(Date.now() - started < 400, `took ${Date.now() - started} ms`);
+  await delay(1200);
+  await writeFile(x, 'again\n');
+  await p.result('bash', { command: 'true' });
+  assert.equal(await p.harpoon({ action: 'list' }), 'Pinned now: none');
+  assert.equal(await p.told(), undefined);
+});
+
 test('files deleted or moved go from the list, moved ones not followed', { skip }, async () => {
   const [a, b, c] = [await file('src/a.ts'), await file('src/b.ts'), await file('c.ts')];
   const p = await pi();

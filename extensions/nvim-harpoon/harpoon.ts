@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import {
-  KEEP, MODES, after, byRecency, empty, forget, isFile, listable, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State,
+  KEEP, MODES, after, byRecency, empty, forget, isFile, listable, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State, type Times,
 } from './files.ts';
 
 const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
@@ -17,6 +17,11 @@ const GROUPS = ['tracked', 'pinned', 'all'] as const;
 const MAX_LIMIT = KEEP;
 // How long after a send the editor did not take to send again: a busy editor may never have got it.
 const RETRY_MS = 2000;
+// A save (renaming the file to a backup first) or a checkout rewrites a file by removing it, so one
+// look can miss a file that is there. A missing file is hidden once still missing RECHECK_MS after
+// it was first, and forgotten once still missing GONE_MS after.
+const RECHECK_MS = 150;
+const GONE_MS = 1000;
 
 // Each setting: whether a value (as JSON has it) is one, the value written in a command, how it
 // is shown, the words to complete, and what it takes.
@@ -229,13 +234,39 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     changed();
   }
 
-  // Files gone from disk (deleted, or moved: a moved file is not followed) out of every set, and
-  // any harpoon cannot list.
+  // Files missing from disk, by when first found so; those hidden, missing still at a later look; all
+  // forgotten once gone (deleted, or moved: a moved file is not followed). Any harpoon cannot list
+  // is forgotten at once.
+  let missing = new Map<string, number>(), hidden = new Set<string>();
+  let recheck: ReturnType<typeof setTimeout> | undefined;
+  // Whether what Pi shows changed: a file forgotten, hidden, or back.
   function prune() {
-    const missing = [...paths(state)].filter(path => !listable(path) || !isFile(path));
-    forget(state, missing);
-    return missing.length > 0;
+    const now = Date.now(), gone: string[] = [], still = new Map<string, number>();
+    for (const path of paths(state)) {
+      if (!listable(path)) gone.push(path);
+      else if (!isFile(path)) {
+        const since = missing.get(path) ?? now;
+        if (now - since >= GONE_MS) gone.push(path);
+        else still.set(path, since);
+      }
+    }
+    const hide = new Set([...still].filter(([, since]) => now - since >= RECHECK_MS).map(([path]) => path));
+    const altered = gone.length > 0 || hide.size !== hidden.size || [...hide].some(path => !hidden.has(path));
+    missing = still;
+    hidden = hide;
+    forget(state, gone);
+    clearTimeout(recheck);
+    if (still.size) {
+      // Soon after a file is first missed, to hide it if a save is not why; then once it would be gone.
+      const due = [...still.values()].reduce((first, since) => Math.min(first, since + (now - since < RECHECK_MS ? RECHECK_MS : GONE_MS)), Infinity);
+      // Looked at here, not in a send: one waiting on a busy editor would hold it up.
+      recheck = setTimeout(() => { if (prune()) changed(); }, due - now).unref();
+    }
+    return altered;
   }
+  // The state as shown: without the files hidden.
+  const present = (times: Times) => Object.fromEntries(Object.entries(times).filter(([path]) => !hidden.has(path)));
+  const visible = (): State => hidden.size ? { ...state, reads: present(state.reads), writes: present(state.writes), pins: present(state.pins) } : state;
 
   // What this Pi gives the editor, sent in order: each send reads the state as it is then.
   // Each send resolves to why it failed, if it did.
@@ -250,10 +281,10 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       ui?.setStatus(STATUS, remote ? `harpoon:${mode()}` : undefined);
       if (!remote) return undefined;
       if (prune()) unsaved = true;
-      const now = current(), restore = restores;
+      const now = current(), restore = restores, seen = visible();
       const given = {
         restored: restore !== restoresSent,
-        pinned: pinned(state), tracked: tracked(state, now.mode).slice(0, KEEP),
+        pinned: pinned(seen), tracked: tracked(seen, now.mode).slice(0, KEEP),
         limits: { tracked: now.trackedLimit, pinned: now.pinnedLimit },
         separators: now.separatorsBetweenGroups,
       };
@@ -383,7 +414,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       case 'clear': {
         const which = arg || 'all';
         if (!GROUPS.includes(which as typeof GROUPS[number])) return [`Usage: clear [${GROUPS.join(' | ')}]`, false];
-        const pins = Object.keys(state.pins);
+        const pins = Object.keys(visible().pins);
         if (which !== 'pinned') Object.assign(state, { reads: {}, writes: {} });
         if (which !== 'tracked') {
           Object.assign(state, { pins: {}, lines: {} });
@@ -419,8 +450,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         if (!laid.slots.length) lines.push('  (empty)');
       }
     }
-    lines.push(`Pins (${pinned(state).length}):`, ...pinned(state).map(({ path, time: at, line }) => `  ${file(path)}${line ? `:${line}` : ''}  ${time(at)}`));
-    lines.push(...set('Writes', state.writes), ...set('Reads', state.reads));
+    const seen = visible();
+    lines.push(`Pins (${pinned(seen).length}):`, ...pinned(seen).map(({ path, time: at, line }) => `  ${file(path)}${line ? `:${line}` : ''}  ${time(at)}`));
+    lines.push(...set('Writes', seen.writes), ...set('Reads', seen.reads));
     return lines.join('\n');
   }
 
@@ -429,6 +461,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   pi.on('session_shutdown', () => {
     closed = true;
     clearTimeout(retry);
+    clearTimeout(recheck);
     save();
   });
   pi.on('agent_end', () => save());
@@ -449,7 +482,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // What changed in the editor to the agent's pins, said once before it next thinks.
   const tell = () => {
     if (!facts.length) return undefined;
-    const pins = Object.keys(state.pins);
+    const pins = Object.keys(visible().pins);
     const text = `Pi's pins in the user's harpoon list changed: ${facts.join('; ')}. Pinned now: ${pins.length ? pinsSaid(pins) : 'none'}.`;
     facts = [];
     // Saved again without them, if they were saved.
@@ -522,7 +555,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         const not = asked.filter(path => !was.includes(path));
         if (not.length) lines.push(`Not pinned: ${files(not)}`);
       }
-      const pins = byRecency(state.pins).map(entry => entry.path);
+      const pins = byRecency(visible().pins).map(entry => entry.path);
       lines.push(`Pinned now: ${pins.length ? pinsSaid(pins) : 'none'}`);
       return { content: [{ type: 'text', text: lines.join('\n') }], details: {} };
     },

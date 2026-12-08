@@ -186,8 +186,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   function save() {
     if (!unsaved) return;
     unsaved = false;
-    // A copy: Pi keeps what it is given, and the state changes on.
-    pi.appendEntry(TYPE, structuredClone(state));
+    // A copy: Pi keeps what it is given, and the state changes on. With what is yet to be told, for
+    // the session to tell it if it ends first.
+    pi.appendEntry(TYPE, structuredClone(facts.length ? { ...state, facts } : state));
   }
   // The state of the session's branch, as last saved there.
   function restore(ctx: ExtensionContext) {
@@ -200,7 +201,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     restores++;
     after(state);
     unsaved = false;
-    facts = [];
+    const untold = (saved?.data as { facts?: unknown } | undefined)?.facts;
+    facts = Array.isArray(untold) ? untold.filter(fact => typeof fact === 'string') : [];
     ownedUnchecked = true;
     void push();
   }
@@ -447,6 +449,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     const pins = Object.keys(state.pins);
     const text = `Pi's pins in the user's harpoon list changed: ${facts.join('; ')}. Pinned now: ${pins.length ? pinsSaid(pins) : 'none'}.`;
     facts = [];
+    // Saved again without them, if they were saved.
+    unsaved = true;
     return text;
   };
   pi.on('before_agent_start', async () => {
@@ -457,8 +461,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // At every turn's end, not only after tool calls: a queued message, or a retry after a provider
   // error, has the model think again with no prompt, so no before_agent_start.
   pi.on('turn_end', event => {
-    save();
     const text = tell();
+    save();
     return text ? { entries: [...event.entries, { type: 'custom_message', customType: TYPE, content: text, display: true }] } : undefined;
   });
 

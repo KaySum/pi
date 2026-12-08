@@ -228,6 +228,22 @@ test('a removal is told at the end of a turn with no tool calls, as a queued mes
   assert.equal(await p.told(), undefined);
 });
 
+test('a removal made while Pi is idle, the session ending before the next prompt: the session it continues in tells it, once', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await p.fire('agent_end');
+  await remove(x);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`);
+  await p.shutdown();
+  const q = await pi(p.branch);
+  assert.match(await q.told() ?? '', /the user removed .+ from their harpoon list.+Pinned now: /);
+  await q.fire('agent_end');
+  await q.shutdown();
+  const r = await pi(p.branch);
+  assert.equal(await r.told(), undefined);
+});
+
 test('pins go between the user\'s files and tracked ones; the agent is told the user removed one', { skip }, async () => {
   const [a, b, c, mine] = [await file(), await file(), await file(), await file()];
   await add(mine);

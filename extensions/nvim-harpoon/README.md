@@ -27,7 +27,7 @@ goes to the bottom of yours, as any file you add.
 
 Removing one of Pi's files takes it out of the list until Pi touches it again (reads or writes it, or
 pins it anew). Pi is told, once before it next thinks, when you remove or take a file it pinned, but
-not one it tracked.
+not one it tracked; if the session ends first, once it is continued.
 
 Pi's items are never saved to harpoon's data file, and go when Pi detaches (with harpoon's menu
 open, once it closes: what you did in it stays yours). They belong to the session: saved in it and

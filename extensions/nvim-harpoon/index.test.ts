@@ -924,6 +924,25 @@ test('a Pi attaching with other code than the editor runs (a reload with changes
   assert.equal(await two.harpoon({ action: 'list' }), 'Pinned now: none');
 });
 
+test('with harpoon\'s menu open, a Pi attaching with other code keeps Pi\'s items Pi\'s, and the user\'s edits in the menu are seen', { skip }, async () => {
+  const [mine, x, y] = [await file('menu-mine.ts'), await file('menu-x.ts'), await file('menu-y.ts')];
+  await add(mine);
+  const one = await pi();
+  await one.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await shows([value(mine), value(x), value(y)]);
+  await lua(`local h = require('harpoon'); h.ui:toggle_quick_menu(h:list())`);
+  await lua(`package.loaded['nvim_harpoon.v1'].version = 'older'`);
+  await pi();
+  await eventually(() => lua(`return package.loaded['nvim_harpoon.v1'].version ~= 'older'`));
+  // The user deletes y's line, and closes the menu.
+  await lua(`vim.api.nvim_buf_set_lines(0, 0, -1, false, { ... }); require('harpoon').ui:toggle_quick_menu()`, value(mine), value(x));
+  await shows([value(mine), value(x)]);
+  assert.match(await eventually(() => one.told()), new RegExp(`removed ${value(y)}`));
+  assert.equal(await one.harpoon({ action: 'list' }), `Pinned now: ${value(x)}`);
+  const data = await saved();
+  assert.ok(data.includes(value(mine)) && !data.includes(value(x)), data);
+});
+
 test('a session shut down while an update fails sends nothing more, and does not end Pi', { skip }, async () => {
   const a = await file();
   const p = await pi();

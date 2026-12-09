@@ -281,11 +281,8 @@ if not S or S.version ~= VERSION then
 		end)
 	end
 
-	-- Pi's items out of the list, and harpoon's functions and listeners as they were.
-	local function release()
-		if S.list then
-			strip(S.list)
-		end
+	-- harpoon's functions and listeners as they were; the list as it is.
+	local function unhook()
 		for name, fn in pairs(S.original) do
 			S.List[name] = fn
 		end
@@ -296,7 +293,16 @@ if not S or S.version ~= VERSION then
 			end
 		end
 		pcall(vim.api.nvim_del_augroup_by_id, S.group)
-		S.harpoon, S.list, S.users = nil, nil, nil
+		S.harpoon = nil
+	end
+
+	-- Pi's items out of the list, and harpoon as it was.
+	local function release()
+		if S.list then
+			strip(S.list)
+		end
+		unhook()
+		S.list, S.users = nil, nil
 	end
 
 	-- Hook into harpoon, once it can be found (loading it if lazy): false if it cannot.
@@ -447,9 +453,10 @@ if not S or S.version ~= VERSION then
 		end
 	end
 
-	-- The older version's hooks let go, Pi's items with them, to be hooked and laid out by these.
+	-- The older version's hooks swapped for these. The list stays as laid out, Pi's items in it: a menu
+	-- open shows them, and its closing is seen as ever.
 	if older and S.harpoon then
-		release()
+		unhook()
 		S.patch()
 		S.schedule()
 	end

@@ -23,9 +23,9 @@ const RETRY_MS = 2000;
 // it was first, looked at every RECHECK_MS while hidden, and forgotten once still missing GONE_MS after.
 const RECHECK_MS = 150;
 const GONE_MS = 1000;
-// How long a prompt waits for the editor to take Pi's files: one blocked (`:!make`, say) would
-// hold it up till the send times out, for nothing; the send goes on.
-const PROMPT_WAIT_MS = 1000;
+// How long a prompt or a command waits for the editor to take Pi's files: one blocked (`:!make`,
+// say) would hold it up till the send times out, for nothing; the send goes on.
+const EDITOR_WAIT_MS = 1000;
 
 // Each setting: whether a value (as JSON has it) is one, the value written in a command, how it
 // is shown, the words to complete, and what it takes.
@@ -317,6 +317,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     unsaved = true;
     return await push() && await push();
   }
+  // For a command: commit, or, past EDITOR_WAIT_MS, why not yet, the send going on.
+  const committed = () => Promise.race([commit(), delay(EDITOR_WAIT_MS, `it has not answered within ${EDITOR_WAIT_MS} ms`, { ref: false })]);
   // What is said of a change the editor did not take (`unsent`, why), and what it does `then`.
   const unsentSaid = (unsent: string | undefined, then: string) =>
     unsent ? ` for Pi, but the editor's list could not be updated (${unsent}): ${then}` : '';
@@ -400,7 +402,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       delete state.settings[name];
     } else if (parsed === undefined) delete state.settings[name];
     else Object.assign(state.settings, { [name]: parsed });
-    const unsent = await commit();
+    const unsent = await committed();
     save();
     return [`${shown(name)}${where === 'config' ? `, in ${configPath()}` : ''}${unsentSaid(unsent, 'it changes once it can')}`, !unsent,
       unsentShort(unsent, `${name} ${show(name, current()[name])}`)];
@@ -429,7 +431,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
           Object.assign(state, { pins: {}, lines: {} });
           if (pins.length) facts.push(`the user cleared Pi's pins (${files(pins)}) from their harpoon list`);
         }
-        const unsent = await commit();
+        const unsent = await committed();
         save();
         const cleared = `Cleared ${which === 'all' ? "Pi's files" : `Pi's ${which} files`}`;
         return [`${cleared} from the harpoon list${unsentSaid(unsent, 'they go from it once it can')}`, !unsent, unsentShort(unsent, cleared)];
@@ -499,7 +501,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     return text;
   };
   pi.on('before_agent_start', async () => {
-    await Promise.race([push(), delay(PROMPT_WAIT_MS, undefined, { ref: false })]);
+    await Promise.race([push(), delay(EDITOR_WAIT_MS, undefined, { ref: false })]);
     const text = tell();
     return text ? { message: { customType: TYPE, content: text, display: true } } : undefined;
   });

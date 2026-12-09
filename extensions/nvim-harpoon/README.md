@@ -118,3 +118,8 @@ node --test --test-timeout=30000 *.test.ts
 
 The tests run their own headless Neovim, with harpoon and plenary from lazy.nvim's directory
 (skipped if not there) and their own data directory, never yours.
+
+Known limit: reloading Pi with an edit to `harpoon.lua` that loads but fails as it runs (a typo in
+`patch()` or `unhook()`, say) can leave harpoon hooked more than once, or not at all with Pi's items
+in its list, so that harpoon saves them as yours; a take made meanwhile is not told. Fixing the
+edit and reloading does not undo it: restart Neovim, and check your saved harpoon list.

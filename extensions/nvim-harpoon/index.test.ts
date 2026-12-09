@@ -906,6 +906,24 @@ test('a command waits for a blocked editor a second at most, says so, and the ed
   await eventually(async () => (await list()).length === 0, 8000);
 });
 
+test('a Pi attaching with other code than the editor runs (a reload with changes) replaces it, the Pis and their files kept', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const one = await pi();
+  await one.harpoon({ action: 'pin', files: [value(x)] });
+  await shows([value(x)]);
+  const hooks = () => lua(`return #require('harpoon')._extensions.listeners`);
+  const before = await hooks();
+  // As an older version's code: another version, and a layout that does nothing.
+  await lua(`local S = package.loaded['nvim_harpoon.v1']; S.version = 'older'; S.reconcile = function() end`);
+  const two = await pi();
+  await eventually(() => lua(`return package.loaded['nvim_harpoon.v1'].version ~= 'older'`));
+  assert.equal(await hooks(), before);
+  await one.harpoon({ action: 'pin', files: [value(y)] });
+  await shows([value(y), value(x)]);
+  assert.equal(await one.harpoon({ action: 'list' }), `Pinned now: ${value(y)}, ${value(x)}`);
+  assert.equal(await two.harpoon({ action: 'list' }), 'Pinned now: none');
+});
+
 test('a session shut down while an update fails sends nothing more, and does not end Pi', { skip }, async () => {
   const a = await file();
   const p = await pi();

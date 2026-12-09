@@ -12,7 +12,11 @@ end
 local KEY = "nvim_harpoon.v1"
 local S = package.loaded[KEY]
 
-if not S then
+-- `VERSION`, set by Pi before this source: another Pi's (or one reloaded with changed code) is
+-- another version. Its state stays, the same table, for the Pis still on it; its functions and
+-- harpoon hooks are replaced with these.
+if not S or S.version ~= VERSION then
+	local older = S
 	-- pis: by channel, { notify, pinned, tracked, limits, separators }, each entry { path, time }; a limit
 	-- false for none.
 	-- managed: by value, what was last placed: { path, group, owners, time, line? }.
@@ -22,7 +26,7 @@ if not S then
 	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
 	-- failed: a list whose layout failed as harpoon handed it out: left to the scheduled one.
 	-- All of it goes with the last Pi: nothing is kept for one to come.
-	S = { pis = {}, managed = {}, dropped = {}, jumped = {} }
+	S = S or { pis = {}, managed = {}, dropped = {}, jumped = {} }
 	package.loaded[KEY] = S
 
 	local function menu_open()
@@ -442,6 +446,14 @@ if not S then
 			release()
 		end
 	end
+
+	-- The older version's hooks let go, Pi's items with them, to be hooked and laid out by these.
+	if older and S.harpoon then
+		release()
+		S.patch()
+		S.schedule()
+	end
+	S.version = VERSION
 end
 
 local channel = remote.channel

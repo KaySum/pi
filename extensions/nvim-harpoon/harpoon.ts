@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,7 +10,9 @@ import {
   KEEP, MODES, after, byRecency, empty, forget, isFile, listable, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State, type Times,
 } from './files.ts';
 
-const MODULE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
+const SOURCE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
+// Stamped with its version, so that Neovim replaces the code of another (a Pi reloaded with changes).
+const MODULE = `local VERSION = ${JSON.stringify(createHash('sha256').update(SOURCE).digest('hex').slice(0, 16))}\n${SOURCE}`;
 const call = module('nvim_harpoon', MODULE);
 // Of the session's entries, those with its state; of the agent's messages, those telling it of its pins.
 const TYPE = 'nvim-harpoon';

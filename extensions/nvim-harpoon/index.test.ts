@@ -943,6 +943,34 @@ test('with harpoon\'s menu open, a Pi attaching with other code keeps Pi\'s item
   assert.ok(data.includes(value(mine)) && !data.includes(value(x)), data);
 });
 
+test('a Pi whose code fails as it hooks harpoon, replacing other code, takes Pi\'s items out rather than leave them for harpoon to save', { skip }, async () => {
+  const [mine, x] = [await file('slip-mine.ts'), await file('slip-x.ts')];
+  await add(mine);
+  const one = await pi();
+  await one.harpoon({ action: 'pin', files: [value(x)] });
+  await shows([value(mine), value(x)]);
+  const hooks = () => lua(`return #require('harpoon')._extensions.listeners`);
+  const before = await hooks();
+  // Another version in the editor; this code's patch() fails, as a misspelt module would have it.
+  await lua(`package.loaded['nvim_harpoon.v1'].version = 'older'
+    _G.slip_list = package.loaded['harpoon.list']
+    package.loaded['harpoon.list'] = nil
+    package.preload['harpoon.list'] = function() error('slip') end`);
+  try {
+    await pi();
+    await eventually(() => lua(`return package.loaded['nvim_harpoon.v1'].harpoon == nil`));
+    await shows([value(mine)]);
+    const data = await saved();
+    assert.ok(data.includes(value(mine)) && !data.includes(value(x)), data);
+  } finally {
+    await lua(`package.preload['harpoon.list'] = nil; package.loaded['harpoon.list'] = _G.slip_list; _G.slip_list = nil`);
+  }
+  // The slip mended: Pi's items laid out again, harpoon hooked once.
+  await one.told();
+  await shows([value(mine), value(x)]);
+  assert.equal(await hooks(), before);
+});
+
 test('a session shut down while an update fails sends nothing more, and does not end Pi', { skip }, async () => {
   const a = await file();
   const p = await pi();

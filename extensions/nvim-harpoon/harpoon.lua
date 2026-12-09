@@ -457,8 +457,20 @@ if not S or S.version ~= VERSION then
 	-- open shows them, and its closing is seen as ever.
 	if older and S.harpoon then
 		unhook()
-		S.patch()
-		S.schedule()
+		local ok, hooked = pcall(S.patch)
+		if ok and hooked then
+			S.schedule()
+		else
+			-- Not hooked again (this code fails as it hooks harpoon): Pi's items out of the list, as
+			-- nothing would keep harpoon from saving them as the user's.
+			if S.list then
+				strip(S.list)
+			end
+			S.list, S.users = nil, nil
+			if not ok then
+				error(hooked, 0)
+			end
+		end
 	end
 	S.version = VERSION
 end

@@ -869,6 +869,25 @@ test('a burst of changes while the editor is slow goes in a few sends, the last 
   await shows(reads.map(value).reverse());
 });
 
+test('a prompt waits for a blocked editor a second at most, still told what the user did, and the editor catches up', { skip }, async () => {
+  const [x, y, r] = [await file(), await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await remove(x);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`);
+  const original = p.nvim.lua;
+  p.nvim.lua = async (code, args = [], options) => {
+    if (args[0] === 'set') await delay(3000);
+    return original(code, args, options);
+  };
+  await p.result('read', { path: r });
+  const started = Date.now();
+  assert.match(await p.told() ?? '', /the user removed .+ from their harpoon list/);
+  assert.ok(Date.now() - started < 1500, `waited ${Date.now() - started} ms`);
+  p.nvim.lua = original;
+  await eventually(async () => JSON.stringify(await list()) === JSON.stringify([value(y), value(r)]), 8000);
+});
+
 test('a session shut down while an update fails sends nothing more, and does not end Pi', { skip }, async () => {
   const a = await file();
   const p = await pi();

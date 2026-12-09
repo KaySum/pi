@@ -23,6 +23,9 @@ const RETRY_MS = 2000;
 // it was first, looked at every RECHECK_MS while hidden, and forgotten once still missing GONE_MS after.
 const RECHECK_MS = 150;
 const GONE_MS = 1000;
+// How long a prompt waits for the editor to take Pi's files: one blocked (`:!make`, say) would
+// hold it up till the send times out, for nothing; the send goes on.
+const PROMPT_WAIT_MS = 1000;
 
 // Each setting: whether a value (as JSON has it) is one, the value written in a command, how it
 // is shown, the words to complete, and what it takes.
@@ -496,7 +499,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     return text;
   };
   pi.on('before_agent_start', async () => {
-    await push();
+    await Promise.race([push(), delay(PROMPT_WAIT_MS, undefined, { ref: false })]);
     const text = tell();
     return text ? { message: { customType: TYPE, content: text, display: true } } : undefined;
   });

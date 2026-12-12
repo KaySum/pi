@@ -474,7 +474,11 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
 
   pi.on('session_start', (_event, ctx) => restore(ctx));
   pi.on('session_tree', (_event, ctx) => restore(ctx));
-  pi.on('session_shutdown', () => {
+  pi.on('session_shutdown', async () => {
+    // A change of the user's with no event (harpoon's clear()) is seen only by a layout: one now, so
+    // that what it tells is saved, for the session continued or reloaded to tell.
+    const remote = paths(state).size ? nvim() : undefined;
+    if (remote && !closed) await Promise.race([call(remote, 'inspect').catch(() => {}), delay(EDITOR_WAIT_MS, undefined, { ref: false })]);
     closed = true;
     clearTimeout(retry);
     clearTimeout(recheck);

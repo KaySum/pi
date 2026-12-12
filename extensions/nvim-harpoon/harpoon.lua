@@ -591,6 +591,11 @@ function auto.inspect()
 end
 
 remote.on_detach(function()
+	-- A change of the user's with no event (harpoon's clear()) seen now, while this Pi, if it detaches
+	-- rather than crashed, can still be told.
+	if S.harpoon and S.list then
+		pcall(S.reconcile)
+	end
 	S.pis[channel], S.dropped[channel] = nil, nil
 	-- With the menu open, harpoon stays as it is until it closes: its save would otherwise make
 	-- Pi's items the user's.

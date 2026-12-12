@@ -47,7 +47,8 @@ type Command = { handler(args: string, ctx: object): Promise<void> };
 type Entry = { type: string; customType?: string; data?: unknown };
 
 /** Pi with nvim-remote and nvim-harpoon loaded, its session (`branch`) started. */
-async function pi(branch: Entry[] = []) {
+// `harpoonFirst`: nvim-harpoon registered before nvim-remote, so its handlers run first, as in Pi's discovery order.
+async function pi(branch: Entry[] = [], { harpoonFirst = false } = {}) {
   process.env.NVIM = socket;
   delete process.env.PI_NVIM_REMOTE;
   const bus = new EventEmitter(), hooks = new EventEmitter();
@@ -77,8 +78,9 @@ async function pi(branch: Entry[] = []) {
   };
   const fire = (event: string, data: object = {}) => Promise.all(hooks.listeners(event).map(handler => handler(data, ctx)));
   const ready = new Promise<Remote>(resolve => bus.once('nvim-remote:ready', resolve));
+  if (harpoonFirst) registerHarpoon(api, {} as never);
   registerRemote(api);
-  registerHarpoon(api, {} as never);
+  if (!harpoonFirst) registerHarpoon(api, {} as never);
   await fire('session_start');
   const nvim = await ready;
   const result = (toolName: string, input: object) => fire('tool_result', { toolName, input, isError: false });
@@ -86,9 +88,10 @@ async function pi(branch: Entry[] = []) {
   const run = async (name: string, args = '') => { await commands[name].handler(args, ctx); return notes.at(-1)![0]; };
   // What the agent is told as a run starts.
   const told = async () => ((await fire('before_agent_start')).find(Boolean) as { message?: { content: string } })?.message?.content;
+  // As Pi does: each extension's handlers in turn, in the order they were registered.
   const shutdown = async () => {
     if (retired) return;
-    await fire('session_shutdown');
+    for (const handler of hooks.listeners('session_shutdown')) await handler({}, ctx);
     retired = true;
   };
   const p = { nvim, branch, harpoon, run, result, told, fire, statuses, shutdown };
@@ -992,6 +995,31 @@ test('the user clearing the list with harpoon\'s clear(), which fires no event, 
   await shows([value(x), value(y)]);
   await lua(`require('harpoon'):list():clear()`);
   assert.match(await eventually(() => p.told()), new RegExp(`the user removed .*${value(x)}`));
+  assert.equal(await p.harpoon({ action: 'list' }), 'Pinned now: none');
+  await shows([]);
+});
+
+for (const harpoonFirst of [false, true]) test(`a clear() with no event, then the session ending before the next prompt: the session continued tells it, and the pins stay out (nvim-${harpoonFirst ? 'harpoon' : 'remote'} shut down first)`, { skip }, async () => {
+  const x = await file();
+  const p = await pi([], { harpoonFirst });
+  await p.harpoon({ action: 'pin', files: [value(x)] });
+  await shows([value(x)]);
+  await lua(`require('harpoon'):list():clear()`);
+  await p.shutdown();
+  const q = await pi(p.branch);
+  assert.match(await q.told() ?? '', new RegExp(`the user removed ${value(x)}`));
+  assert.equal(await q.harpoon({ action: 'list' }), 'Pinned now: none');
+  await shows([]);
+});
+
+test('a clear() with no event, then Pi reconnecting before the next prompt: told, and the pins stay out', { skip }, async () => {
+  const x = await file();
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x)] });
+  await shows([value(x)]);
+  await lua(`require('harpoon'):list():clear()`);
+  await p.run('nvim-remote', 'reconnect');
+  assert.match(await eventually(() => p.told()), new RegExp(`the user removed ${value(x)}`));
   assert.equal(await p.harpoon({ action: 'list' }), 'Pinned now: none');
   await shows([]);
 });

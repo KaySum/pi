@@ -26,6 +26,9 @@ const RETRY_MS = 2000;
 // it was first, looked at every RECHECK_MS while hidden, and forgotten once still missing GONE_MS after.
 const RECHECK_MS = 150;
 const GONE_MS = 1000;
+// How often, at most, Pi looks for its files on disk: a burst of tool results needs one look, and
+// one more after it, for what changed during it.
+const LOOK_MS = 50;
 // How long a prompt or a command waits for the editor to take Pi's files: one blocked (`:!make`,
 // say) would hold it up till the send times out, for nothing; the send goes on.
 const EDITOR_WAIT_MS = 1000;
@@ -245,10 +248,17 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // forgotten once gone (deleted, or moved: a moved file is not followed). Any harpoon cannot list
   // is forgotten at once.
   let missing = new Map<string, number>(), hidden = new Set<string>();
-  let recheck: ReturnType<typeof setTimeout> | undefined;
+  let recheck: ReturnType<typeof setTimeout> | undefined, lookAgain: ReturnType<typeof setTimeout> | undefined;
+  let looked = -Infinity;
   // Whether what Pi shows changed: a file forgotten, hidden, or back.
   function prune() {
-    const now = Date.now(), gone: string[] = [], still = new Map<string, number>();
+    const now = Date.now();
+    if (now - looked < LOOK_MS) {
+      lookAgain ??= setTimeout(() => { lookAgain = undefined; if (prune()) changed(); }, looked + LOOK_MS - now).unref();
+      return false;
+    }
+    looked = now;
+    const gone: string[] = [], still = new Map<string, number>();
     for (const path of paths(state)) {
       if (!listable(path)) gone.push(path);
       else if (!isFile(path)) {
@@ -482,6 +492,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     closed = true;
     clearTimeout(retry);
     clearTimeout(recheck);
+    clearTimeout(lookAgain);
     save();
   });
   pi.on('agent_end', () => save());

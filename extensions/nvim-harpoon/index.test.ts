@@ -437,6 +437,17 @@ test('a pin of a file away for an instant, as a save has it, is pinned, not said
   await shows([value(x)]);
 });
 
+test('a pin deleted in a burst of tool results, its look at the disk skipped, still leaves within a moment, with nothing more asked', { skip }, async () => {
+  const x = await file();
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x)] });
+  await p.result('bash', { command: 'true' });
+  await rm(x);
+  await p.result('bash', { command: 'rm x' });
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === 'Pinned now: none', 1000);
+  await shows([]);
+});
+
 test('files deleted or moved go from the list, moved ones not followed', { skip }, async () => {
   const [a, b, c] = [await file('src/a.ts'), await file('src/b.ts'), await file('c.ts')];
   const p = await pi();

@@ -39,7 +39,9 @@ every Pi's tracked files.
 
 Neovim does nothing for Pi while no Pi is attached: harpoon is as it was, and nothing is kept for a
 Pi to come. So Pi never learns what you do to its files then, such as removing one in a menu that
-closes after the last Pi has left: its session brings them back when it attaches again.
+closes after the last Pi has left: its session brings them back when it attaches again. The same
+goes for a list cleared with harpoon's `clear()` just before Pi crashes, or quits while Neovim is
+busy (a `:!` command running, say).
 
 Files deleted or moved go from the list: a moved file is not followed to its new name. A file with
 a newline in its name is never tracked or pinned: harpoon's menu cannot show it.

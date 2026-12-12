@@ -985,6 +985,17 @@ test('an update the editor already has is not laid out again; a changed one is',
   await shows([value(y), value(x)]);
 });
 
+test('the user clearing the list with harpoon\'s clear(), which fires no event, is told at the next prompt', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await shows([value(x), value(y)]);
+  await lua(`require('harpoon'):list():clear()`);
+  assert.match(await eventually(() => p.told()), new RegExp(`the user removed .*${value(x)}`));
+  assert.equal(await p.harpoon({ action: 'list' }), 'Pinned now: none');
+  await shows([]);
+});
+
 test('a session shut down while an update fails sends nothing more, and does not end Pi', { skip }, async () => {
   const a = await file();
   const p = await pi();

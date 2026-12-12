@@ -26,6 +26,7 @@ if not S or S.version ~= VERSION then
 	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
 	-- failed: a list whose layout failed as harpoon handed it out: left to the scheduled one.
 	-- unfinished: whether the last layout began and did not finish (failed, or waits on the menu).
+	-- laid: the signature of the list as the last layout left it.
 	-- All of it goes with the last Pi: nothing is kept for one to come.
 	S = S or { pis = {}, managed = {}, dropped = {}, jumped = {} }
 	package.loaded[KEY] = S
@@ -88,6 +89,18 @@ if not S or S.version ~= VERSION then
 
 	-- The user's slots of `list`, in order, holes and all, but not those after the first item of
 	-- Pi's: those are where Pi's items were. And how many.
+	-- `list`'s items as they are, for a layout to see if anything changed them since, with an event or
+	-- not (harpoon's `clear()` has none).
+	local function signature(list)
+		local values = {}
+		for i = 1, list._length do
+			local item = list.items[i]
+			values[i] = item and item.value or ""
+		end
+		return list._length .. "\n" .. table.concat(values, "\n")
+	end
+	S.signature = signature
+
 	local function user_slots(list)
 		local slots, n, past = {}, 0, false
 		for i = 1, list._length do
@@ -299,6 +312,7 @@ if not S or S.version ~= VERSION then
 		end
 		list.items, list._length = items, n
 		S.managed, S.users, S.root, S.failed, S.unfinished = managed, users, root, nil, false
+		S.laid = signature(list)
 	end
 
 	function S.schedule()
@@ -543,9 +557,9 @@ function auto.set(state)
 	if not S.patch() then
 		return false
 	end
-	-- Laid out anew if anything changed, harpoon's hooks included (reloaded, or lost), or if the last
-	-- layout did not finish.
-	if not same or S.harpoon ~= hooked or S.unfinished then
+	-- Laid out anew if anything changed, harpoon's hooks included (reloaded, or lost), or the list
+	-- since its last layout; or if that layout did not finish.
+	if not same or S.harpoon ~= hooked or S.unfinished or (S.list and S.signature(S.list) ~= S.laid) then
 		S.schedule()
 	end
 	return true

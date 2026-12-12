@@ -166,12 +166,20 @@ test('notify does not wait, and is applied before what follows it', async t => {
 
 // Prompts
 
-test('at a prompt calls fail at once, and input answers it', async t => {
+test('at a hit-enter prompt that holds calls back, calls fail at once, and input answers it; one that does not (Neovim 0.13), calls go through', async t => {
   const remote = await attached(t);
   await editor.request('nvim_ui_attach', [80, 24, { ext_linegrid: true }]); // Prompts need a screen.
   await editor.request('nvim_input', [':echo "first\\nsecond"<CR>']);
   try {
-    await eventually(async () => (await editor.request('nvim_get_mode', [])).blocking);
+    const { blocking } = await eventually(async () => {
+      const mode = await editor.request('nvim_get_mode', []);
+      return mode.mode === 'r' ? mode : undefined;
+    });
+    if (!blocking) {
+      assert.equal(await remote.lua('return 1'), 1);
+      assert.equal(typeof await remote.request('nvim_get_current_buf'), 'number');
+      return;
+    }
     await assert.rejects(remote.lua('return 1'), (error: { blocking?: boolean; mode?: string }) => error.blocking === true && error.mode === 'r');
     await assert.rejects(remote.request('nvim_get_current_buf'), /waiting at a prompt/);
     assert.equal((await remote.request('nvim_get_mode')).blocking, true); // Looking is fine.

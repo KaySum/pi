@@ -74,9 +74,9 @@ as it takes. A call that times out or is aborted stops waiting, but what it aske
 still finish in the editor, unless it timed out before the prompt check below was answered: then
 it was never sent, and its error says so.
 
-While the editor waits at a hit-enter prompt ("Press ENTER", mode `r`), it handles no calls
-until the user answers, so `lua`, `request` and `autocmd` fail at once with an error carrying
-`blocking: true` and `mode` instead of waiting. `nvim_get_mode`, `nvim_input` and
+While a Neovim before 0.13 waits at a hit-enter prompt ("Press ENTER", mode `r`), it handles
+no calls until the user answers, so `lua`, `request` and `autocmd` fail at once with an error
+carrying `blocking: true` and `mode` instead of waiting. Neovim 0.13 answers calls there too. `nvim_get_mode`, `nvim_input` and
 `nvim_input_mouse` still go through, so the prompt can be seen and answered. Other prompts,
 such as `confirm()` dialogs and `getchar()`, do not hold calls back, and calls go through.
 

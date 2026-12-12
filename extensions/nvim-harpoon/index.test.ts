@@ -971,6 +971,20 @@ test('a Pi whose code fails as it hooks harpoon, replacing other code, takes Pi\
   assert.equal(await hooks(), before);
 });
 
+test('an update the editor already has is not laid out again; a changed one is', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x)] });
+  await shows([value(x)]);
+  await lua(`local S = package.loaded['nvim_harpoon.v1']; _G.layouts = 0
+    local schedule = S.schedule; S.schedule = function() _G.layouts = _G.layouts + 1; return schedule() end`);
+  for (let i = 0; i < 5; i++) await p.told();
+  assert.equal(await lua(`return _G.layouts`), 0);
+  await p.harpoon({ action: 'pin', files: [value(y)] });
+  assert.ok(await lua(`return _G.layouts`) > 0);
+  await shows([value(y), value(x)]);
+});
+
 test('a session shut down while an update fails sends nothing more, and does not end Pi', { skip }, async () => {
   const a = await file();
   const p = await pi();

@@ -294,12 +294,14 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       if (!remote) return undefined;
       if (prune()) unsaved = true;
       const now = current(), restore = restores, seen = visible();
-      const given = {
-        restored: restore !== restoresSent,
+      const body = {
         pinned: pinned(seen), tracked: tracked(seen, now.mode).slice(0, KEEP),
         limits: { tracked: now.trackedLimit, pinned: now.pinnedLimit },
         separators: now.separatorsBetweenGroups,
       };
+      // With a digest of it, so that the editor need not lay out again what it has.
+      const key = createHash('sha1').update(JSON.stringify(body)).digest('base64');
+      const given = { ...body, key, restored: restore !== restoresSent };
       try {
         const found = await call(remote, 'set', [given]);
         harpoon = found ?? harpoon;

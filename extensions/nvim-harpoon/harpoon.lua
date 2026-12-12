@@ -25,6 +25,7 @@ if not S or S.version ~= VERSION then
 	-- took it: its entries no newer stay out. Each Pi's own, as each has its own clock.
 	-- jumped: by path, the pin (by its time) whose line the user's first jump went to.
 	-- failed: a list whose layout failed as harpoon handed it out: left to the scheduled one.
+	-- unfinished: whether the last layout began and did not finish (failed, or waits on the menu).
 	-- All of it goes with the last Pi: nothing is kept for one to come.
 	S = S or { pis = {}, managed = {}, dropped = {}, jumped = {} }
 	package.loaded[KEY] = S
@@ -37,8 +38,33 @@ if not S or S.version ~= VERSION then
 
 	-- A file's path, normalized (`.` and `..` resolved) as the file it is: `$NAME` in it is part of
 	-- its name, not the environment's. Spelled as given: another case is another path.
+	-- Remembered, as each layout asks again for the same few hundred paths; let go past a bound.
+	local ids, relatives, remembered = {}, {}, 0
+	local function remember()
+		remembered = remembered + 1
+		if remembered > 2000 then
+			ids, relatives, remembered = {}, {}, 0
+		end
+	end
 	local function identity(path)
-		return vim.fs.normalize(path, { expand_env = false })
+		local id = ids[path]
+		if not id then
+			id = vim.fs.normalize(path, { expand_env = false })
+			ids[path] = id
+			remember()
+		end
+		return id
+	end
+	-- `id`, as the list under `root` has it.
+	local function relative(id, root)
+		local key = root .. "\0" .. id
+		local value = relatives[key]
+		if not value then
+			value = require("plenary.path"):new(id):make_relative(root)
+			relatives[key] = value
+			remember()
+		end
+		return value
 	end
 
 	-- Drop `path` from what each Pi had given until now, by that Pi's own clock: its stamps may run
@@ -109,15 +135,17 @@ if not S or S.version ~= VERSION then
 
 	-- Entries of every Pi's `kind`, by file: newest first, each once, with the Pis that gave it.
 	-- `take(pi, entry, id, value)` says whether to keep an entry: `id` its file's identity, `value`
-	-- the list's for it.
-	local function merged(list, kind, take)
-		local Path = require("plenary.path")
+	-- the list's for it. `enough(pi)`, whether that Pi's further entries would all be refused.
+	local function merged(list, kind, take, enough)
 		local root = list.config.get_root_dir()
 		local by = {}
 		for channel, pi in pairs(S.pis) do
 			for _, entry in ipairs(pi[kind]) do
+				if enough(pi) then
+					break
+				end
 				local id = identity(entry.path)
-				local value = Path:new(id):make_relative(root)
+				local value = relative(id, root)
 				local dropped = (S.dropped[channel] or {})[id]
 				if not (dropped and entry.time <= dropped) and take(pi, entry, id, value) then
 					local found = by[id]
@@ -187,6 +215,7 @@ if not S or S.version ~= VERSION then
 	-- `given`: the list harpoon is handing out, if not yet its own to ask for.
 	function S.reconcile(given)
 		S.scheduled = false
+		S.unfinished = true
 		if not S.harpoon or menu_open() then
 			-- The menu's edits arrive with its save; its closing brings this back.
 			return
@@ -232,6 +261,9 @@ if not S or S.version ~= VERSION then
 				end
 				counts[pi] = count + 1
 				return true
+			end, function(pi)
+				local limit = pi.limits[kind]
+				return limit and (counts[pi] or 0) >= limit
 			end)
 		end
 		local pinned = limited("pinned", function(id)
@@ -266,7 +298,7 @@ if not S or S.version ~= VERSION then
 			end
 		end
 		list.items, list._length = items, n
-		S.managed, S.users, S.root, S.failed = managed, users, root, nil
+		S.managed, S.users, S.root, S.failed, S.unfinished = managed, users, root, nil, false
 	end
 
 	function S.schedule()
@@ -482,30 +514,40 @@ remote.nvim_harpoon = auto
 -- This Pi's files: `pinned` and `tracked`, lists of { path, time, line? }, newest first; `limits`, how
 -- many of each to show (false for all); `separators`, whether to name groups in the menu;
 -- `restored`, whether Pi restored them from its session since its last send: they replace what the
--- user removed from it before.
+-- user removed from it before; `key`, a digest of them.
 -- Whether harpoon is there to show them in; nil if not asked, as there
 -- was nothing to show.
 function auto.set(state)
 	if state.restored then
 		S.dropped[channel] = nil
 	end
-	S.pis[channel] = {
-		notify = function(...)
-			remote.notify(...)
-		end,
-		pinned = state.pinned,
-		tracked = state.tracked,
-		limits = state.limits,
-		separators = state.separators,
-	}
+	-- `key`, a digest of the rest: the same again changes nothing to lay out.
+	local same = not state.restored and state.key ~= nil and S.pis[channel] ~= nil and S.pis[channel].key == state.key
+	if not same then
+		S.pis[channel] = {
+			notify = function(...)
+				remote.notify(...)
+			end,
+			pinned = state.pinned,
+			tracked = state.tracked,
+			limits = state.limits,
+			separators = state.separators,
+			key = state.key,
+		}
+	end
 	-- Nothing to show needs no harpoon: it is not loaded for it.
 	if not S.harpoon and #state.pinned == 0 and #state.tracked == 0 then
 		return vim.NIL
 	end
+	local hooked = S.harpoon
 	if not S.patch() then
 		return false
 	end
-	S.schedule()
+	-- Laid out anew if anything changed, harpoon's hooks included (reloaded, or lost), or if the last
+	-- layout did not finish.
+	if not same or S.harpoon ~= hooked or S.unfinished then
+		S.schedule()
+	end
 	return true
 end
 

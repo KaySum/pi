@@ -75,5 +75,5 @@ export const listable = (path: string) => !path.includes('\n');
 
 /** Whether `path` is a file. */
 export function isFile(path: string) {
-  try { return statSync(path).isFile(); } catch { return false; }
+  try { return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false; } catch { return false; }
 }

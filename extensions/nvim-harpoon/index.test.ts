@@ -448,6 +448,23 @@ test('a pin deleted in a burst of tool results, its look at the disk skipped, st
   await shows([]);
 });
 
+test('after the system clock steps back, a deleted pin still leaves within a moment', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await p.result('bash', { command: 'true' });
+  const now = Date.now;
+  Date.now = () => now() - 10_000;
+  try {
+    await rm(x);
+    await p.result('bash', { command: 'rm x' });
+    await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`, 1500);
+  } finally {
+    Date.now = now;
+  }
+  await shows([value(y)]);
+});
+
 test('files deleted or moved go from the list, moved ones not followed', { skip }, async () => {
   const [a, b, c] = [await file('src/a.ts'), await file('src/b.ts'), await file('c.ts')];
   const p = await pi();

@@ -252,7 +252,8 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   let looked = -Infinity;
   // Whether what Pi shows changed: a file forgotten, hidden, or back.
   function prune() {
-    const now = Date.now();
+    // A clock that runs on as timers do: the system's may be stepped back or forward.
+    const now = performance.now();
     if (now - looked < LOOK_MS) {
       lookAgain ??= setTimeout(() => { lookAgain = undefined; if (prune()) changed(); }, looked + LOOK_MS - now).unref();
       return false;

@@ -774,6 +774,43 @@ test('the point before a message sent while Pi works (steering, a follow-up) has
   assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
 });
 
+test('going back to a turn\'s telling tells it, as that branch was not told', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await p.fire('agent_end');
+  await remove(x);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`);
+  // The turn's end: Pi adds the telling it returns after its handlers; going back to it goes before it.
+  const [ended] = await p.fire('turn_end', { toolResults: [{}], entries: [] }) as { entries: unknown[] }[];
+  assert.ok(ended?.entries.length);
+  const before = p.branch.length;
+  p.branch.push({ type: 'custom_message', customType: 'nvim-harpoon' });
+  await p.fire('agent_end');
+  p.branch.length = before;
+  await p.fire('session_tree');
+  assert.match(await p.told() ?? '', /the user removed/);
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
+});
+
+for (const [event, entry] of [['user_bash', 'bash'], ['session_before_compact', 'compaction']]) test(`going back to the user's ${entry} entry has a removal made before it`, { skip }, async () => {
+  const [x, y, w] = [await file(), await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await p.fire('agent_end');
+  await remove(x);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`);
+  await p.fire(event);
+  const before = p.branch.length;
+  p.branch.push({ type: entry });
+  await p.result('read', { path: w });
+  await p.fire('agent_end');
+  p.branch.length = before + 1;
+  await p.fire('session_tree');
+  await shows([value(y)]);
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
+});
+
 test('the last Pi detaching with the menu open: closing the menu adds none of Pi\'s files, nor saves them', { skip }, async () => {
   const [a, mine] = [await file('must-never-save-pi.ts'), await file()];
   await add(mine);

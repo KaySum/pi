@@ -509,6 +509,15 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     if (event.message.role === 'user' && prompting) prompting = false;
     else if (event.message.role === 'assistant' || event.message.role === 'user') save();
   });
+  // So too before the user's own shell command (`!`) and a compaction, which Pi adds with no message.
+  pi.on('user_bash', () => {
+    save();
+    return undefined;
+  });
+  pi.on('session_before_compact', () => {
+    save();
+    return undefined;
+  });
 
   pi.on('tool_result', async (event, ctx) => {
     const path = (event.input as { path?: unknown })?.path;
@@ -544,9 +553,11 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   });
   // At every turn's end, not only after tool calls: a queued message, or a retry after a provider
   // error, has the model think again with no prompt, so no before_agent_start.
+  // Saved first, with what is yet to be told, as before a prompt: going back to the telling (/tree)
+  // then tells it, as that branch was not told.
   pi.on('turn_end', event => {
-    const text = tell();
     save();
+    const text = tell();
     return text ? { entries: [...event.entries, { type: 'custom_message', customType: TYPE, content: text, display: true }] } : undefined;
   });
 

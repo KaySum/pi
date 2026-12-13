@@ -714,6 +714,25 @@ test('a restored pin of the user\'s own file, the editor not answering at the re
   assert.equal(await p.harpoon({ action: 'list' }), 'Pinned now: none');
 });
 
+test('going back in the tree to an answer in words gives the files as they were at it, a removal before it included', { skip }, async () => {
+  const [x, y, w] = [await file(), await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await p.fire('agent_end');
+  await remove(x);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`);
+  // An answer in words: Pi saves the message after its handlers; it is where the tree goes back to.
+  await p.fire('message_end', { message: { role: 'assistant' } });
+  p.branch.push({ type: 'message' });
+  const answer = p.branch.length;
+  await p.result('read', { path: w });
+  await p.fire('agent_end');
+  p.branch.length = answer;
+  await p.fire('session_tree');
+  await shows([value(y)]);
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
+});
+
 test('the last Pi detaching with the menu open: closing the menu adds none of Pi\'s files, nor saves them', { skip }, async () => {
   const [a, mine] = [await file('must-never-save-pi.ts'), await file()];
   await add(mine);

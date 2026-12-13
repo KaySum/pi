@@ -497,6 +497,11 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     save();
   });
   pi.on('agent_end', () => save());
+  // Saved before each answer is, as Pi saves a message after this: a point of the session (/tree)
+  // then has the files as they were at it, the user's changes since the last save included.
+  pi.on('message_end', event => {
+    if (event.message.role === 'assistant') save();
+  });
 
   pi.on('tool_result', async (event, ctx) => {
     const path = (event.input as { path?: unknown })?.path;

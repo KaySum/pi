@@ -97,8 +97,8 @@ While Pi is attached, the status bar shows the mode: `harpoon:all`, `harpoon:wri
 | `/nvim-harpoon-limit [tracked\|pinned] [n\|off]` | `:PiHarpoonLimit [...]` | Sets a limit (`off` for none), or says both. |
 | `/nvim-harpoon-clear [tracked\|pinned\|all]` | `:PiHarpoonClear [...]` | Clears Pi's files (all, by default); Pi is told of pins cleared. |
 
-The Neovim commands are added as Pi attaches and go with it; with several Pis, they reach the last
-one to attach.
+The Neovim commands are added as Pi attaches and go with the last Pi; with several Pis, they reach
+the last one to attach, and when it goes, the last of the others.
 
 ## The tool
 

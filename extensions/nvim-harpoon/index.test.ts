@@ -576,6 +576,27 @@ test('Pi\'s files and settings are in memory only: cleared by command, gone with
   await shows([]);
 });
 
+test('the Neovim commands reach the last Pi to attach; when it goes, the last of the others takes them over', { skip }, async () => {
+  const [a, b] = [await file(), await file()];
+  const one = await pi(), two = await pi();
+  await one.result('write', { path: a });
+  await two.result('write', { path: b });
+  await shows([value(b), value(a)]);
+  await eventually(async () => (await lua(`return vim.fn.exists(':PiHarpoonLimit')`)) === 2);
+  await lua(`vim.cmd('PiHarpoonLimit tracked 0')`);
+  await eventually(async () => (await two.run('nvim-harpoon-limit')).startsWith('trackedLimit 0'));
+  await shows([value(a)]);
+  await two.shutdown();
+  two.nvim.close();
+  running.delete(two);
+  await eventually(async () => (await lua(`return vim.fn.exists(':PiHarpoonLimit')`)) === 2);
+  await lua(`vim.cmd('PiHarpoonLimit tracked 0')`);
+  await shows([]);
+  assert.match(await one.run('nvim-harpoon-limit'), /^trackedLimit 0/);
+  one.nvim.close();
+  await eventually(async () => (await lua(`return vim.fn.exists(':PiHarpoonLimit')`)) === 0);
+});
+
 test('the status shows the mode while Pi is attached, with nvim\'s', { skip }, async () => {
   const p = await pi();
   await eventually(() => p.statuses['nvim-harpoon'] === 'harpoon:all');

@@ -71,8 +71,8 @@ function settings(values: Record<string, unknown>) {
   return { valid, wrong };
 }
 
-// :PiHarpoon and its siblings in Neovim, their arguments sent to Pi; gone with the attachment,
-// unless another Pi attached since has them as its own.
+// :PiHarpoon and its siblings in Neovim, their arguments sent to Pi. Each Pi attached is in line for
+// them, the last to attach holding them: when it goes, the last of the others takes them over.
 const COMMAND = `local own = {
   PiHarpoon = function() remote.notify('nvim-harpoon:command', 'show', '') end,
   PiHarpoonClear = function(o) remote.notify('nvim-harpoon:command', 'clear', o.args) end,
@@ -80,34 +80,55 @@ const COMMAND = `local own = {
   PiHarpoonLimit = function(o) remote.notify('nvim-harpoon:command', 'limit', o.args) end,
   PiHarpoonConfig = function(o) remote.notify('nvim-harpoon:command', 'config', o.args) end,
 }
-local words = function(list) return function() return list end end
-vim.api.nvim_create_user_command('PiHarpoon', own.PiHarpoon, { desc = "Show Pi's files in your harpoon list" })
-vim.api.nvim_create_user_command('PiHarpoonClear', own.PiHarpoonClear, {
-  nargs = '?', desc = "Clear Pi's files from your harpoon list: tracked, pinned or all", complete = words(${JSON.stringify(GROUPS).replace('[', '{').replace(']', '}')}),
-})
-vim.api.nvim_create_user_command('PiHarpoonMode', own.PiHarpoonMode, {
-  nargs = '?', desc = "Which files Pi tracks in your harpoon list: off, writes, reads or all (both)", complete = words(${JSON.stringify(MODES).replace('[', '{').replace(']', '}')}),
-})
-vim.api.nvim_create_user_command('PiHarpoonLimit', own.PiHarpoonLimit, {
-  nargs = '*', desc = "How many of Pi's tracked or pinned files your harpoon list shows: tracked|pinned <n>|off",
-  complete = function(_, line)
-    return #vim.split(line, '%s+') > 2 and { 'off' } or { 'tracked', 'pinned' }
-  end,
-})
-local settings = vim.json.decode(${JSON.stringify(JSON.stringify(Object.fromEntries(Object.entries(SETTINGS).map(([name, spec]) => [name, [...spec.words, 'reset']]))))})
-vim.api.nvim_create_user_command('PiHarpoonConfig', own.PiHarpoonConfig, {
-  nargs = '*', desc = "Change a setting, in memory only, or show them: <setting> <value>|reset",
-  complete = function(_, line)
-    local name = #vim.split(line, '%s+') > 2 and vim.split(line, '%s+')[2]
-    return name and settings[name] or vim.tbl_keys(settings)
-  end,
-})
+local function define()
+  local words = function(list) return function() return list end end
+  vim.api.nvim_create_user_command('PiHarpoon', own.PiHarpoon, { desc = "Show Pi's files in your harpoon list" })
+  vim.api.nvim_create_user_command('PiHarpoonClear', own.PiHarpoonClear, {
+    nargs = '?', desc = "Clear Pi's files from your harpoon list: tracked, pinned or all", complete = words(${JSON.stringify(GROUPS).replace('[', '{').replace(']', '}')}),
+  })
+  vim.api.nvim_create_user_command('PiHarpoonMode', own.PiHarpoonMode, {
+    nargs = '?', desc = "Which files Pi tracks in your harpoon list: off, writes, reads or all (both)", complete = words(${JSON.stringify(MODES).replace('[', '{').replace(']', '}')}),
+  })
+  vim.api.nvim_create_user_command('PiHarpoonLimit', own.PiHarpoonLimit, {
+    nargs = '*', desc = "How many of Pi's tracked or pinned files your harpoon list shows: tracked|pinned <n>|off",
+    complete = function(_, line)
+      return #vim.split(line, '%s+') > 2 and { 'off' } or { 'tracked', 'pinned' }
+    end,
+  })
+  local settings = vim.json.decode(${JSON.stringify(JSON.stringify(Object.fromEntries(Object.entries(SETTINGS).map(([name, spec]) => [name, [...spec.words, 'reset']]))))})
+  vim.api.nvim_create_user_command('PiHarpoonConfig', own.PiHarpoonConfig, {
+    nargs = '*', desc = "Change a setting, in memory only, or show them: <setting> <value>|reset",
+    complete = function(_, line)
+      local name = #vim.split(line, '%s+') > 2 and vim.split(line, '%s+')[2]
+      return name and settings[name] or vim.tbl_keys(settings)
+    end,
+  })
+end
+local KEY = 'nvim_harpoon.commands'
+local queue = package.loaded[KEY] or {}
+package.loaded[KEY] = queue
+local mine = { define = define }
+table.insert(queue, mine)
+define()
 remote.on_detach(function()
-  local commands = vim.api.nvim_get_commands({})
+  for i, entry in ipairs(queue) do
+    if entry == mine then
+      table.remove(queue, i)
+      break
+    end
+  end
+  local commands, held = vim.api.nvim_get_commands({}), false
   for name, callback in pairs(own) do
     if commands[name] and commands[name].callback == callback then
+      held = true
       pcall(vim.api.nvim_del_user_command, name)
     end
+  end
+  if held and queue[#queue] then
+    pcall(queue[#queue].define)
+  end
+  if #queue == 0 and package.loaded[KEY] == queue then
+    package.loaded[KEY] = nil
   end
 end)`;
 

@@ -908,6 +908,22 @@ test('the user clearing the list with harpoon\'s clear(), which fires no event, 
   await shows([]);
 });
 
+test('a pin the user adds as their own while Pi is away (Neovim restarted, say) is theirs once Pi attaches again, and Pi is told', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(y), value(x)] });
+  await shows([value(y), value(x)]);
+  p.nvim.close();
+  await shows([]);
+  await add(x);
+  await p.run('nvim-remote', 'reconnect');
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`);
+  assert.match(await p.told() ?? '', /is in the user's own part of the harpoon list: no longer Pi's pins/);
+  await shows([value(x), value(y)]);
+  await remove(x);
+  await shows([value(y)]);
+});
+
 test('a clear() with no event, then Pi reconnecting before the next prompt: told, and the pins stay out', { skip }, async () => {
   const x = await file();
   const p = await pi();

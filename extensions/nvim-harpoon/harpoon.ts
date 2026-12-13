@@ -167,6 +167,26 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
 
   const changed = () => void push();
 
+  // Whether Pi's pins are yet to be checked against the user's own part of the list: one added while
+  // Pi was away (Neovim restarted, say) is theirs, as pinning it would not pin it. Checked once the
+  // editor answers: until then, again after each send it takes.
+  let ownedUnchecked = false;
+  async function yieldOwned(remote: Remote) {
+    if (!Object.keys(state.pins).length) {
+      ownedUnchecked = false;
+      return;
+    }
+    const laid = await call(remote, 'inspect').catch(() => undefined) as Layout | false | undefined;
+    if (laid === undefined) return;
+    ownedUnchecked = false;
+    if (!laid) return;
+    const yours = laid.slots.filter(slot => slot.group === 'user' && slot.path in state.pins).map(slot => slot.path);
+    if (!yours.length) return;
+    for (const path of yours) { delete state.pins[path]; delete state.lines[path]; }
+    facts.push(`${files(yours)} ${yours.length > 1 ? 'are' : 'is'} in the user's own part of the harpoon list: no longer Pi's pins`);
+    changed();
+  }
+
   // Files missing from disk, by when first found so; those hidden, missing still at a later look; all
   // forgotten once gone (deleted, or moved: a moved file is not followed). Any harpoon cannot list
   // is forgotten at once.
@@ -242,6 +262,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       } catch (error) { failure = errorText(error); }
       if (closed) return failure;
       if (failure) retry ??= setTimeout(() => { retry = undefined; void push(); }, RETRY_MS).unref();
+      else if (ownedUnchecked) await yieldOwned(remote);
       return failure;
     });
     return sending;
@@ -302,6 +323,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         await say([said, short], ok);
       } catch (error) { await say([errorText(error)], false); }
     });
+    ownedUnchecked = true;
     void push();
   });
   pi.events.on('nvim-remote:stopped', () => ui?.setStatus(STATUS, undefined));

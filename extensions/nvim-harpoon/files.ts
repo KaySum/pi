@@ -9,16 +9,15 @@ export type Limit = number | false;
 export type Settings = {
   mode: Mode; trackedLimit: Limit; pinnedLimit: Limit; separatorsBetweenGroups: boolean;
 };
-/** A session's files, the lines pins are at (of those pinned at one), and the settings changed in
- * it (the config's otherwise). */
-export type State = { settings: Partial<Settings>; reads: Times; writes: Times; pins: Times; lines: Record<string, number> };
+/** Pi's files, and the lines pins are at (of those pinned at one). */
+export type State = { reads: Times; writes: Times; pins: Times; lines: Record<string, number> };
 export type Entry = { path: string; time: number; line?: number };
 
 // Kept per set, the most recent: as many as the highest limit shows, so that files gone or a
 // higher limit leave others to show.
 export const KEEP = 100;
 
-export const empty = (): State => ({ settings: {}, reads: {}, writes: {}, pins: {}, lines: {} });
+export const empty = (): State => ({ reads: {}, writes: {}, pins: {}, lines: {} });
 
 export const byRecency = (times: Times): Entry[] => Object.entries(times)
   .map(([path, time]) => ({ path, time }))
@@ -35,10 +34,6 @@ export function tracked(state: State, mode: Mode): Entry[] {
 let last = 0;
 /** Now, in ms, but always after the last: touches in one ms keep their order. */
 export const stamp = () => (last = Math.max(Date.now(), last + 1));
-/** Stamps from now on after every time in `state`: restored ones may be ahead of this clock. */
-export function after(state: State) {
-  for (const times of sets(state)) for (const time of Object.values(times)) last = Math.max(last, time);
-}
 
 /** Touch `path` now; the oldest past KEEP go. Those that went, by path. */
 export function touch(times: Times, path: string, time = stamp()) {

@@ -1,20 +1,20 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { useRemote, type Remote } from '../nvim-remote/api.ts';
 import { errorText, module, registerRemoteTool, useCwd, withKit } from '../nvim-remote-kit/api.ts';
 import {
-  KEEP, MODES, after, byRecency, empty, forget, isFile, listable, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State, type Times,
+  KEEP, MODES, byRecency, empty, forget, isFile, listable, paths, pin, pinned, touch, tracked, type Limit, type Mode, type Settings, type State, type Times,
 } from './files.ts';
 
 const SOURCE = readFileSync(new URL('./harpoon.lua', import.meta.url), 'utf8');
 // Stamped with its version, so that Neovim replaces the code of another (a Pi reloaded with changes).
 const MODULE = `local VERSION = ${JSON.stringify(createHash('sha256').update(SOURCE).digest('hex').slice(0, 16))}\n${SOURCE}`;
 const call = module('nvim_harpoon', MODULE);
-// Of the session's entries, those with its state; of the agent's messages, those telling it of its pins.
+// Of the agent's messages, those telling it of its pins.
 const TYPE = 'nvim-harpoon';
 const STATUS = 'nvim-harpoon';
 const GROUPS = ['tracked', 'pinned', 'all'] as const;
@@ -96,7 +96,7 @@ vim.api.nvim_create_user_command('PiHarpoonLimit', own.PiHarpoonLimit, {
 })
 local settings = vim.json.decode(${JSON.stringify(JSON.stringify(Object.fromEntries(Object.entries(SETTINGS).map(([name, spec]) => [name, [...spec.words, 'reset']]))))})
 vim.api.nvim_create_user_command('PiHarpoonConfig', own.PiHarpoonConfig, {
-  nargs = '*', desc = "Change a setting in nvim-harpoon.json, applied at once, or show them: <setting> <value>|reset",
+  nargs = '*', desc = "Change a setting, in memory only, or show them: <setting> <value>|reset",
   complete = function(_, line)
     local name = #vim.split(line, '%s+') > 2 and vim.split(line, '%s+')[2]
     return name and settings[name] or vim.tbl_keys(settings)
@@ -121,13 +121,12 @@ function agentDir() {
   return dir === '~' ? homedir() : dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir;
 }
 export const configPath = () => join(agentDir(), 'nvim-harpoon.json');
-// Its text, without a byte-order mark: some editors write one, and JSON.parse takes none.
-const configText = () => readFileSync(configPath(), 'utf8').replace(/^\uFEFF/, '');
 
 /** The settings in nvim-harpoon.json, the defaults for those it lacks or gets wrong; and what is wrong with it. */
 export function readConfig(): { config: Settings; problem?: string } {
   let text;
-  try { text = configText(); } catch { return { config: DEFAULTS }; }
+  // Without a byte-order mark: some editors write one, and JSON.parse takes none.
+  try { text = readFileSync(configPath(), 'utf8').replace(/^\uFEFF/, ''); } catch { return { config: DEFAULTS }; }
   let json: unknown;
   try { json = JSON.parse(text); } catch {}
   if (typeof json !== 'object' || json === null || Array.isArray(json)) {
@@ -140,51 +139,23 @@ export function readConfig(): { config: Settings; problem?: string } {
 // A path the agent gave, from `cwd`, `~` its home.
 const located = (cwd: string, path: string) => resolve(cwd, path.replace(/^~(?=\/|$)/, homedir()));
 
-/** A state saved in a session, if it is one: only its absolute paths, as Pi saves them. Times past
- * what a Date can hold are given again after all others, in their order: past them, stamps one apart
- * would soon be the same number. */
-function restored(data: unknown): State | undefined {
-  const saved = data as Partial<State> | undefined;
-  const times = (value: unknown) => typeof value === 'object' && value !== null
-    && Object.values(value).every(time => typeof time === 'number');
-  if (!saved || !times(saved.reads) || !times(saved.writes) || !times(saved.pins)) return undefined;
-  const sets = [saved.reads!, saved.writes!, saved.pins!];
-  let newest = Date.now();
-  const over = new Set<number>();
-  for (const times of sets) for (const time of Object.values(times)) {
-    if (time > 8.64e15) over.add(time);
-    else newest = Math.max(newest, time);
-  }
-  const given = new Map([...over].sort((a, b) => a - b).map((time, i) => [time, newest + i + 1]));
-  const [reads, writes, pins] = sets.map(times => Object.fromEntries(Object.entries(times)
-    .filter(([path]) => isAbsolute(path)).map(([path, time]) => [path, given.get(time) ?? time])));
-  const changed = typeof saved.settings === 'object' && saved.settings !== null ? settings(saved.settings).valid : {};
-  const lines = Object.fromEntries(Object.entries(saved.lines ?? {}).filter(([path, line]) => path in pins && Number.isInteger(line) && line > 0));
-  return { settings: changed, reads, writes, pins, lines };
-}
-
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Everything nvim-harpoon registers; `parameters`, the tool's schema, from index.ts. */
 export default function register(pi: ExtensionAPI, parameters: Parameters<ExtensionAPI['registerTool']>[0]['parameters']) {
-  let { config, problem } = readConfig();
-  let state = empty();
-  // Whether the state changed since it was saved in the session; what the agent is yet to be told.
-  let unsaved = false;
+  // The settings: the config file's as Pi starts (`read`), then as commands change them.
+  const { config: read, problem } = readConfig();
+  const config = { ...read };
+  const state = empty();
+  // What the agent is yet to be told.
   let facts: string[] = [];
   // Whether harpoon was there when last asked (undefined: not asked); the last failure to reach it.
   let harpoon: boolean | undefined;
   let failure: string | undefined;
-  // Restores made, and the number when the editor last took a send: a restored state replaces what
-  // the user removed from this Pi before, there too.
-  let restores = 0, restoresSent = 0;
-  // Whether restored pins are yet to be checked against the user's own part of the list.
-  let ownedUnchecked = false;
   // The session's UI, for the status: `harpoon:<mode>` while Pi is attached.
   let ui: ExtensionContext['ui'] | undefined;
   const cwd = useCwd(pi);
-  const current = (): Settings => ({ ...config, ...state.settings });
-  const mode = () => current().mode;
+  const mode = () => config.mode;
   // A file as said: from the directory if under it; quoted if it has a newline, to stay one item.
   const file = (path: string) => {
     const said = relative(cwd(), path).startsWith('..') ? path : relative(cwd(), path);
@@ -194,55 +165,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   // Pins, as said: each with its line, if it has one.
   const pinsSaid = (list: string[]) => list.map(path => path in state.lines ? `${file(path)}:${state.lines[path]}` : file(path)).join(', ');
 
-  function changed() {
-    unsaved = true;
-    void push();
-  }
-  function save() {
-    if (!unsaved) return;
-    unsaved = false;
-    // A copy: Pi keeps what it is given, and the state changes on. With what is yet to be told, for
-    // the session to tell it if it ends first.
-    pi.appendEntry(TYPE, structuredClone(facts.length ? { ...state, facts } : state));
-  }
-  // The state of the session's branch, as last saved there.
-  function restore(ctx: ExtensionContext) {
-    ui = ctx.ui;
-    ({ config, problem } = readConfig());
-    if (problem) ctx.ui.notify(problem, 'warning');
-    const branch = ctx.sessionManager.getBranch();
-    const at = branch.findLastIndex(entry => entry.type === 'custom' && entry.customType === TYPE);
-    const saved = branch[at] as { data?: unknown } | undefined;
-    // Facts saved untold, unless told since: a Pi killed before it saved again leaves both.
-    const told = branch.slice(at + 1).some(entry => entry.type === 'custom_message' && entry.customType === TYPE);
-    state = restored(saved?.data) ?? empty();
-    restores++;
-    after(state);
-    unsaved = false;
-    const untold = (saved?.data as { facts?: unknown } | undefined)?.facts;
-    facts = Array.isArray(untold) && !told ? untold.filter(fact => typeof fact === 'string') : [];
-    ownedUnchecked = true;
-    void push();
-  }
-
-  // Restored pins of files in the user's own part of the list go, as pinning one would not pin it.
-  // Checked once the editor answers: until then, again after each send it takes.
-  async function yieldOwned(remote: Remote) {
-    if (!Object.keys(state.pins).length) {
-      ownedUnchecked = false;
-      return;
-    }
-    const session = state;
-    const laid = await call(remote, 'inspect').catch(() => undefined) as Layout | false | undefined;
-    if (laid === undefined || state !== session) return;
-    ownedUnchecked = false;
-    if (!laid) return;
-    const yours = laid.slots.filter(slot => slot.group === 'user' && slot.path in state.pins).map(slot => slot.path);
-    if (!yours.length) return;
-    for (const path of yours) { delete state.pins[path]; delete state.lines[path]; }
-    facts.push(`${files(yours)} ${yours.length > 1 ? 'are' : 'is'} in the user's own part of the harpoon list: no longer Pi's pins`);
-    changed();
-  }
+  const changed = () => void push();
 
   // Files missing from disk, by when first found so; those hidden, missing still at a later look; all
   // forgotten once gone (deleted, or moved: a moved file is not followed). Any harpoon cannot list
@@ -303,25 +226,22 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       const remote = nvim();
       ui?.setStatus(STATUS, remote ? `harpoon:${mode()}` : undefined);
       if (!remote) return undefined;
-      if (prune()) unsaved = true;
-      const now = current(), restore = restores, seen = visible();
+      prune();
+      const seen = visible();
       const body = {
-        pinned: pinned(seen), tracked: tracked(seen, now.mode).slice(0, KEEP),
-        limits: { tracked: now.trackedLimit, pinned: now.pinnedLimit },
-        separators: now.separatorsBetweenGroups,
+        pinned: pinned(seen), tracked: tracked(seen, config.mode).slice(0, KEEP),
+        limits: { tracked: config.trackedLimit, pinned: config.pinnedLimit },
+        separators: config.separatorsBetweenGroups,
       };
       // With a digest of it, so that the editor need not lay out again what it has.
       const key = createHash('sha1').update(JSON.stringify(body)).digest('base64');
-      const given = { ...body, key, restored: restore !== restoresSent };
       try {
-        const found = await call(remote, 'set', [given]);
+        const found = await call(remote, 'set', [{ ...body, key }]);
         harpoon = found ?? harpoon;
         failure = undefined;
-        restoresSent = restore;
       } catch (error) { failure = errorText(error); }
       if (closed) return failure;
       if (failure) retry ??= setTimeout(() => { retry = undefined; void push(); }, RETRY_MS).unref();
-      else if (ownedUnchecked) await yieldOwned(remote);
       return failure;
     });
     return sending;
@@ -329,10 +249,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
 
   // Send a change the tool or a command says it made, once more if the editor did not take it: why
   // it still did not, if so, for them to say, rather than a change that is not there.
-  async function commit() {
-    unsaved = true;
-    return await push() && await push();
-  }
+  const commit = async () => await push() && await push();
   // For a command: commit, or, past EDITOR_WAIT_MS, why not yet, the send going on.
   const committed = () => Promise.race([commit(), delay(EDITOR_WAIT_MS, `it has not answered within ${EDITOR_WAIT_MS} ms`, { ref: false })]);
   // What is said of a change the editor did not take (`unsent`, why), and what it does `then`.
@@ -370,9 +287,6 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       if (mine.length) facts.push(`the user added ${files(mine)} to their own part of the harpoon list: no longer Pi's pins`);
       forget(state, [...removed, ...taken]);
       changed();
-      // Saved at once, with what is yet to be told: what the user did must outlast a crash before Pi
-      // next works. Once shut down, the last save is already made, or to come.
-      if (!closed) save();
     });
     // Fitted to where messages go: a longer one would stop the editor at "Press ENTER". The short
     // form, if any, when the whole does not fit; a warning if it did not go well.
@@ -388,43 +302,25 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         await say([said, short], ok);
       } catch (error) { await say([errorText(error)], false); }
     });
-    ownedUnchecked = true;
     void push();
   });
   pi.events.on('nvim-remote:stopped', () => ui?.setStatus(STATUS, undefined));
 
   // What a command says, whether it went well, and, if the editor did not take it, that said short.
   type Said = [string, boolean, string?];
-  // A setting as it is now, and whether this session changed it.
-  const shown = (name: keyof Settings) =>
-    `${name} ${show(name, current()[name])}${name in state.settings ? ' (this session)' : ''}`;
-  // Change a setting from a value as written, or `reset` it: in the config file (the default
-  // then), applied at once over any change of this session's; or for this session only (the
-  // config's then). Without a value, say it; with nothing, say them all.
-  async function set(arg: string, where: 'config' | 'session', usage: string): Promise<Said> {
+  const shown = (name: keyof Settings) => `${name} ${show(name, config[name])}`;
+  // Change a setting from a value as written, or `reset` it to the config file's.
+  // Without a value, say it; with nothing, say them all.
+  async function set(arg: string, usage: string): Promise<Said> {
     const [name = '', value, ...rest] = arg.split(/\s+/).filter(Boolean);
     if (!name) return [`Settings: ${NAMES.map(shown).join(', ')}`, true];
     if (!isName(name) || rest.length) return [`Usage: ${usage}`, false];
     if (value === undefined) return [`${shown(name)}: ${SETTINGS[name].takes}`, true];
-    const parsed = value === 'reset' ? undefined : SETTINGS[name].parse(value);
-    if (value !== 'reset' && parsed === undefined) return [`${name} takes ${SETTINGS[name].takes}`, false];
-    if (where === 'config') {
-      let json: Record<string, unknown> = {};
-      try { json = JSON.parse(configText()); } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return [`${configPath()} is not JSON to change: fix it first`, false];
-      }
-      if (typeof json !== 'object' || json === null || Array.isArray(json)) return [`${configPath()} is not a JSON object to change: fix it first`, false];
-      if (parsed === undefined) delete json[name];
-      else json[name] = parsed;
-      writeFileSync(configPath(), `${JSON.stringify(json, null, 2)}\n`);
-      ({ config, problem } = readConfig());
-      delete state.settings[name];
-    } else if (parsed === undefined) delete state.settings[name];
-    else Object.assign(state.settings, { [name]: parsed });
+    const parsed = value === 'reset' ? read[name] : SETTINGS[name].parse(value);
+    if (parsed === undefined) return [`${name} takes ${SETTINGS[name].takes}`, false];
+    Object.assign(config, { [name]: parsed });
     const unsent = await committed();
-    save();
-    return [`${shown(name)}${where === 'config' ? `, in ${configPath()}` : ''}${unsentSaid(unsent, 'it changes once it can')}`, !unsent,
-      unsentShort(unsent, `${name} ${show(name, current()[name])}`)];
+    return [`${shown(name)}${unsentSaid(unsent, 'it changes once it can')}`, !unsent, unsentShort(unsent, shown(name))];
   }
 
   // A change asked for by the user, by name, as /nvim-harpoon-<name> takes it: what it did, and
@@ -432,14 +328,14 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   async function act(name: string, arg: string): Promise<Said> {
     switch (name) {
       case 'config':
-        return set(arg, 'config', `config [${NAMES.join(' | ')}] [value | reset]`);
+        return set(arg, `config [${NAMES.join(' | ')}] [value | reset]`);
       case 'mode':
-        return set(`mode ${arg}`, 'session', `mode [${MODES.join(' | ')}]`);
+        return set(`mode ${arg}`, `mode [${MODES.join(' | ')}]`);
       case 'limit': {
         if (!arg) return [`${shown('trackedLimit')}, ${shown('pinnedLimit')}`, true];
         const [group = '', ...value] = arg.split(/\s+/);
         if (group !== 'tracked' && group !== 'pinned' || !value.length) return [`Usage: limit [tracked | pinned] [0-${MAX_LIMIT} | off]`, false];
-        return set(`${group}Limit ${value.join(' ')}`, 'session', `limit [tracked | pinned] [0-${MAX_LIMIT} | off]`);
+        return set(`${group}Limit ${value.join(' ')}`, `limit [tracked | pinned] [0-${MAX_LIMIT} | off]`);
       }
       case 'clear': {
         const which = arg || 'all';
@@ -451,7 +347,6 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
           if (pins.length) facts.push(`the user cleared Pi's pins (${files(pins)}) from their harpoon list`);
         }
         const unsent = await committed();
-        save();
         const cleared = `Cleared ${which === 'all' ? "Pi's files" : `Pi's ${which} files`}`;
         return [`${cleared} from the harpoon list${unsentSaid(unsent, 'they go from it once it can')}`, !unsent, unsentShort(unsent, cleared)];
       }
@@ -486,40 +381,16 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     return lines.join('\n');
   }
 
-  pi.on('session_start', (_event, ctx) => restore(ctx));
-  pi.on('session_tree', (_event, ctx) => restore(ctx));
-  pi.on('session_shutdown', async () => {
-    // A change of the user's with no event (harpoon's clear()) is seen only by a layout: one now, so
-    // that what it tells is saved, for the session continued or reloaded to tell.
-    const remote = paths(state).size ? nvim() : undefined;
-    if (remote && !closed) await Promise.race([call(remote, 'inspect').catch(() => {}), delay(EDITOR_WAIT_MS, undefined, { ref: false })]);
+  pi.on('session_start', (_event, ctx) => {
+    ui = ctx.ui;
+    if (problem) ctx.ui.notify(problem, 'warning');
+    void push();
+  });
+  pi.on('session_shutdown', () => {
     closed = true;
     clearTimeout(retry);
     clearTimeout(recheck);
     clearTimeout(lookAgain);
-    save();
-  });
-  // Whether a prompt is on its way in, saved for as it started.
-  let prompting = false;
-  pi.on('agent_end', () => {
-    prompting = false;
-    save();
-  });
-  // Saved before each answer is, and before each message the user sends while Pi works (steering, a
-  // follow-up), as Pi saves a message after this: a point of the session (/tree, a fork) then has the
-  // files as they were at it, the user's changes since the last save included.
-  pi.on('message_end', event => {
-    if (event.message.role === 'user' && prompting) prompting = false;
-    else if (event.message.role === 'assistant' || event.message.role === 'user') save();
-  });
-  // So too before the user's own shell command (`!`) and a compaction, which Pi adds with no message.
-  pi.on('user_bash', () => {
-    save();
-    return undefined;
-  });
-  pi.on('session_before_compact', () => {
-    save();
-    return undefined;
   });
 
   pi.on('tool_result', async (event, ctx) => {
@@ -541,25 +412,16 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     const pins = Object.keys(visible().pins);
     const text = `Pi's pins in the user's harpoon list changed: ${facts.join('; ')}. Pinned now: ${pins.length ? pinsSaid(pins) : 'none'}.`;
     facts = [];
-    // Saved again without them, if they were saved.
-    unsaved = true;
     return text;
   };
   pi.on('before_agent_start', async () => {
     await Promise.race([push(), delay(EDITOR_WAIT_MS, undefined, { ref: false })]);
-    // Saved before the prompt is, with what is yet to be told: the point before it (a fork from it,
-    // or editing and resending it) then has the files as they were, and tells what it was not told.
-    save();
-    prompting = true;
     const text = tell();
     return text ? { message: { customType: TYPE, content: text, display: true } } : undefined;
   });
   // At every turn's end, not only after tool calls: a queued message, or a retry after a provider
   // error, has the model think again with no prompt, so no before_agent_start.
-  // Saved first, with what is yet to be told, as before a prompt: going back to the telling (/tree)
-  // then tells it, as that branch was not told.
   pi.on('turn_end', event => {
-    save();
     const text = tell();
     return text ? { entries: [...event.entries, { type: 'custom_message', customType: TYPE, content: text, display: true }] } : undefined;
   });
@@ -575,8 +437,6 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     executionMode: 'sequential',
     parameters,
     async execute(_id, raw, signal, _onUpdate, ctx) {
-      // The session's state: one switched to while the editor is waited for is not this call's.
-      const session = state;
       const params = raw as { action: 'pin' | 'unpin' | 'list'; files?: (string | { file: string; line?: number })[] };
       const remote = nvim();
       if (!remote) throw new Error('Pi is not attached to Neovim');
@@ -596,7 +456,6 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         const missing = listed.filter((_, i) => !there[i]), found = listed.filter((_, i) => there[i]);
         // The user's own first: pinning one would only take the place of another pin.
         const laid = await unlessAborted(signal, layout(remote), () => 'Cancelled: nothing was pinned');
-        if (state !== session) throw new Error('The session changed while pinning: nothing was pinned');
         if (laid === undefined) throw new Error(harpoon === false ? 'harpoon is not installed in Neovim' : failure ?? 'harpoon is not in use');
         const yours = new Set(laid.slots.filter(slot => slot.group === 'user').map(slot => slot.path));
         const theirs = found.filter(path => yours.has(path)), done = found.filter(path => !yours.has(path));
@@ -634,7 +493,7 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
         ctx.ui.notify(said, ok ? 'info' : 'warning');
       },
     });
-  command('config', "Change a setting in nvim-harpoon.json, applied at once, or show them: <setting> <value>|reset",
+  command('config', "Change a setting, in memory only, or show them: <setting> <value>|reset",
     NAMES.flatMap(name => [name, ...[...SETTINGS[name].words, 'reset'].map(word => `${name} ${word}`)]));
   command('mode', `Which files Pi tracks in your harpoon list: ${MODES.join(', ')}`, MODES);
   command('limit', `How many of Pi's tracked or pinned files your harpoon list shows: tracked|pinned 0-${MAX_LIMIT}|off`,

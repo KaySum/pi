@@ -27,24 +27,19 @@ goes to the bottom of yours, as any file you add.
 
 Removing one of Pi's files takes it out of the list until Pi touches it again (reads or writes it, or
 pins it anew). Pi is told, once before it next thinks, when you remove or take a file it pinned, but
-not one it tracked; if the session ends first, once it is continued.
+not one it tracked.
 
-Pi's items are never saved to harpoon's data file, and go when Pi detaches (with harpoon's menu
-open, once it closes: what you did in it stays yours). They belong to the session: saved in it and
-restored with it, so switching sessions switches them: going to another point of a session (`/tree`)
-gives that point's files exactly, even one you removed since; but a tool's result gives them without
-what that call's tools touched: a known gap, as saving after every tool would cost more than it is
-worth. A restored pin of a file already in your own part of the list goes, as pinning it would not
-pin it, and Pi is told. With several Pis attached to one Neovim, each has its own files, in the same
-groups: every Pi's pins together, then every Pi's tracked files. After updating nvim-harpoon, reload
-every Pi (`/reload`), or reconnect it (`/nvim-remote reconnect`): with several Pis on one Neovim, it
-runs the code of the Pi that attached last, even once that Pi has gone.
+nvim-harpoon writes nothing to disk. Pi's items are never saved to harpoon's data file, and go when
+Pi detaches (with harpoon's menu open, once it closes: what you did in it stays yours). Pi keeps
+them in memory only, not in its session: they start empty whenever Pi does, on a new, resumed or
+forked session and on `/reload` too, and stay as they are when you go to another point of a session
+(`/tree`). With several Pis attached to one Neovim, each has its own files, in the same groups:
+every Pi's pins together, then every Pi's tracked files. After updating nvim-harpoon, reload every
+Pi (`/reload`), or reconnect it (`/nvim-remote reconnect`): with several Pis on one Neovim, it runs
+the code of the Pi that attached last, even once that Pi has gone.
 
 Neovim does nothing for Pi while no Pi is attached: harpoon is as it was, and nothing is kept for a
-Pi to come. So Pi never learns what you do to its files then, such as removing one in a menu that
-closes after the last Pi has left: its session brings them back when it attaches again. The same
-goes for a list cleared with harpoon's `clear()` just before Pi crashes, or quits while Neovim is
-busy (a `:!` command running, say).
+Pi to come.
 
 Files deleted or moved go from the list: a moved file is not followed to its new name. A file with
 a newline in its name is never tracked or pinned: harpoon's menu cannot show it.
@@ -63,7 +58,8 @@ counts once, at its latest touch.
 
 ## Config
 
-`~/.pi/agent/nvim-harpoon.json`, read as each session starts; all optional:
+`~/.pi/agent/nvim-harpoon.json`, read as Pi starts (a new, resumed or forked session, `/reload`),
+never written; all optional:
 
 ```json
 {
@@ -79,9 +75,8 @@ for all Pi keeps. It keeps the 100 most recent of each (files read, written, pin
 go. Those kept over a limit are hidden, not gone: a lower limit hides the oldest, a higher one
 brings them back. `separatorsBetweenGroups` is whether the menu shows a line naming each group.
 A setting that is wrong or unknown is said as the session starts, and the default used for it.
-`/nvim-harpoon-config` changes the file and applies it at once. `/nvim-harpoon-mode` and
-`/nvim-harpoon-limit` change a setting for the session only: kept in it, over the config's until
-the config's is changed.
+`/nvim-harpoon-config`, `/nvim-harpoon-mode` and `/nvim-harpoon-limit` change a setting at once, in
+memory only: Pi starting again reads the file anew.
 
 ## Commands
 
@@ -91,9 +86,9 @@ While Pi is attached, the status bar shows the mode: `harpoon:all`, `harpoon:wri
 | In Pi | In Neovim | Does |
 | --- | --- | --- |
 | `/nvim-harpoon` | `:PiHarpoon` | Debug: settings, config, the list by group and whose, every file with its time. |
-| `/nvim-harpoon-config [setting] [value\|reset]` | `:PiHarpoonConfig [...]` | Writes a setting to the config file, applied at once (`off` for a limit's `false`); `reset` takes it out, back to the default. With no value, says it; with nothing, says them all. |
-| `/nvim-harpoon-mode [mode]` | `:PiHarpoonMode [mode]` | Sets the mode for this session, or says it. |
-| `/nvim-harpoon-limit [tracked\|pinned] [n\|off]` | `:PiHarpoonLimit [...]` | Sets a limit for this session (`off` for none), or says both. |
+| `/nvim-harpoon-config [setting] [value\|reset]` | `:PiHarpoonConfig [...]` | Sets a setting, applied at once (`off` for a limit's `false`); `reset` gives back the config file's. With no value, says it; with nothing, says them all. |
+| `/nvim-harpoon-mode [mode]` | `:PiHarpoonMode [mode]` | Sets the mode, or says it. |
+| `/nvim-harpoon-limit [tracked\|pinned] [n\|off]` | `:PiHarpoonLimit [...]` | Sets a limit (`off` for none), or says both. |
 | `/nvim-harpoon-clear [tracked\|pinned\|all]` | `:PiHarpoonClear [...]` | Clears Pi's files (all, by default); Pi is told of pins cleared. |
 
 The Neovim commands are added as Pi attaches and go with it; with several Pis, they reach the last

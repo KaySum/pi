@@ -534,17 +534,13 @@ local auto = {}
 remote.nvim_harpoon = auto
 
 -- This Pi's files: `pinned` and `tracked`, lists of { path, time, line? }, newest first; `limits`, how
--- many of each to show (false for all); `separators`, whether to name groups in the menu;
--- `restored`, whether Pi restored them from its session since its last send: they replace what the
--- user removed from it before; `key`, a digest of them.
+-- many of each to show (false for all); `separators`, whether to name groups in the menu; `key`, a
+-- digest of them.
 -- Whether harpoon is there to show them in; nil if not asked, as there
 -- was nothing to show.
 function auto.set(state)
-	if state.restored then
-		S.dropped[channel] = nil
-	end
 	-- `key`, a digest of the rest: the same again changes nothing to lay out.
-	local same = not state.restored and state.key ~= nil and S.pis[channel] ~= nil and S.pis[channel].key == state.key
+	local same = state.key ~= nil and S.pis[channel] ~= nil and S.pis[channel].key == state.key
 	if not same then
 		S.pis[channel] = {
 			notify = function(...)
@@ -567,8 +563,8 @@ function auto.set(state)
 	end
 	-- Laid out anew if anything changed, harpoon's hooks included (reloaded, or lost), or the list
 	-- since its last layout; or if that layout did not finish. The list changed with no event
-	-- (harpoon's `clear()`) is laid out now, so that Pi hears of it before this send returns: what it
-	-- saves next (before a prompt) then has it.
+	-- (harpoon's `clear()`) is laid out now, so that Pi hears of it before this send returns: a prompt
+	-- waiting on it then tells it.
 	if S.list and S.signature(S.list) ~= S.laid then
 		S.reconcile()
 	elseif not same or S.harpoon ~= hooked or S.unfinished then

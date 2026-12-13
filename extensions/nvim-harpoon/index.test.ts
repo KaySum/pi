@@ -840,6 +840,20 @@ test('a clear() with no event is heard by Pi within a moment, with nothing more 
   assert.match(await p.told() ?? '', new RegExp(`the user removed .*${value(x)}`));
 });
 
+test('a removal made while Pi is idle outlasts Pi crashing before it next works: it stays out, and is told', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await p.fire('agent_end');
+  await remove(x);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`);
+  // Killed outright: no shutdown, so nothing more is saved; the session continued from what is.
+  const q = await pi(p.branch.slice());
+  assert.equal(await q.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
+  assert.match(await q.told() ?? '', /the user removed/);
+  await shows([value(y)]);
+});
+
 test('the last Pi detaching with the menu open: closing the menu adds none of Pi\'s files, nor saves them', { skip }, async () => {
   const [a, mine] = [await file('must-never-save-pi.ts'), await file()];
   await add(mine);

@@ -370,6 +370,9 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
       if (mine.length) facts.push(`the user added ${files(mine)} to their own part of the harpoon list: no longer Pi's pins`);
       forget(state, [...removed, ...taken]);
       changed();
+      // Saved at once, with what is yet to be told: what the user did must outlast a crash before Pi
+      // next works. Once shut down, the last save is already made, or to come.
+      if (!closed) save();
     });
     // Fitted to where messages go: a longer one would stop the editor at "Press ENTER". The short
     // form, if any, when the whole does not fit; a warning if it did not go well.

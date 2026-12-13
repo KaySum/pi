@@ -73,12 +73,29 @@ function settings(values: Record<string, unknown>) {
 
 // :PiHarpoon and its siblings in Neovim, their arguments sent to Pi. Each Pi attached is in line for
 // them, the last to attach holding them: when it goes, the last of the others takes them over.
-const COMMAND = `local own = {
-  PiHarpoon = function() remote.notify('nvim-harpoon:command', 'show', '') end,
-  PiHarpoonClear = function(o) remote.notify('nvim-harpoon:command', 'clear', o.args) end,
-  PiHarpoonMode = function(o) remote.notify('nvim-harpoon:command', 'mode', o.args) end,
-  PiHarpoonLimit = function(o) remote.notify('nvim-harpoon:command', 'limit', o.args) end,
-  PiHarpoonConfig = function(o) remote.notify('nvim-harpoon:command', 'config', o.args) end,
+const COMMAND = `local KEY = 'nvim_harpoon.commands'
+local queue = package.loaded[KEY] or {}
+package.loaded[KEY] = queue
+local mine = {}
+-- Sent to this Pi; if it crashed, unseen yet, to the one the commands go to once it is detached
+-- (on the next tick), so that the command is not lost.
+function mine.run(name, args)
+  if remote.notify('nvim-harpoon:command', name, args) ~= false then
+    return
+  end
+  vim.schedule(function()
+    local holder = queue[#queue]
+    if holder and holder ~= mine then
+      holder.run(name, args)
+    end
+  end)
+end
+local own = {
+  PiHarpoon = function() mine.run('show', '') end,
+  PiHarpoonClear = function(o) mine.run('clear', o.args) end,
+  PiHarpoonMode = function(o) mine.run('mode', o.args) end,
+  PiHarpoonLimit = function(o) mine.run('limit', o.args) end,
+  PiHarpoonConfig = function(o) mine.run('config', o.args) end,
 }
 local function define()
   local words = function(list) return function() return list end end
@@ -104,10 +121,7 @@ local function define()
     end,
   })
 end
-local KEY = 'nvim_harpoon.commands'
-local queue = package.loaded[KEY] or {}
-package.loaded[KEY] = queue
-local mine = { define = define }
+mine.define = define
 table.insert(queue, mine)
 define()
 remote.on_detach(function()

@@ -38,7 +38,9 @@ own shell command (`!`) or a compaction gives them as it began, without what you
 ran: known gaps, as Pi gives no word as those end, and saving after every tool would cost more than
 it is worth. A restored pin of a file already in your own part of the list goes, as pinning it would
 not pin it, and Pi is told. With several Pis attached to one Neovim, each has its own files, in the
-same groups: every Pi's pins together, then every Pi's tracked files.
+same groups: every Pi's pins together, then every Pi's tracked files. After updating nvim-harpoon,
+reload every Pi (`/reload`), or reconnect it (`/nvim-remote reconnect`): with several Pis on one
+Neovim, it runs the code of the Pi that attached last, even once that Pi has gone.
 
 Neovim does nothing for Pi while no Pi is attached: harpoon is as it was, and nothing is kept for a
 Pi to come. So Pi never learns what you do to its files then, such as removing one in a menu that

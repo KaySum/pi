@@ -32,9 +32,11 @@ not one it tracked; if the session ends first, once it is continued.
 Pi's items are never saved to harpoon's data file, and go when Pi detaches (with harpoon's menu
 open, once it closes: what you did in it stays yours). They belong to the session: saved in it and
 restored with it, so switching sessions switches them: going to another point of a session (`/tree`)
-gives that point's files exactly, even one you removed since; but a tool's result gives them as its
-turn began, without what that turn's tools touched or you changed meanwhile: a known gap, as saving
-after every tool would cost more than it is worth. A restored pin of a file already in your own part
+gives that point's files exactly, even one you removed since; but a tool's result gives them as the
+model's call ended, without what the call's tools touched or you changed while they ran, and your
+own shell command (`!`) or a compaction gives them as it began, without what you changed while it ran:
+known gaps, as Pi gives no word as those end, and saving after every tool would cost more than it is
+worth. A restored pin of a file already in your own part
 of the list goes, as pinning it would not pin it, and Pi is told. With several Pis attached to one
 Neovim, each has its own files, in the same groups: every Pi's pins together, then every Pi's
 tracked files.

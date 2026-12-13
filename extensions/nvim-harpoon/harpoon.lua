@@ -558,8 +558,12 @@ function auto.set(state)
 		return false
 	end
 	-- Laid out anew if anything changed, harpoon's hooks included (reloaded, or lost), or the list
-	-- since its last layout; or if that layout did not finish.
-	if not same or S.harpoon ~= hooked or S.unfinished or (S.list and S.signature(S.list) ~= S.laid) then
+	-- since its last layout; or if that layout did not finish. The list changed with no event
+	-- (harpoon's `clear()`) is laid out now, so that Pi hears of it before this send returns: what it
+	-- saves next (before a prompt) then has it.
+	if S.list and S.signature(S.list) ~= S.laid then
+		S.reconcile()
+	elseif not same or S.harpoon ~= hooked or S.unfinished then
 		S.schedule()
 	end
 	return true

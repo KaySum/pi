@@ -811,6 +811,25 @@ for (const [event, entry] of [['user_bash', 'bash'], ['session_before_compact', 
   assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
 });
 
+test('a clear() with no event, then a prompt: told at that prompt, and the point before it has the clear and tells it', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await p.fire('agent_end');
+  await lua(`require('harpoon'):list():clear()`);
+  await delay(100);
+  assert.match(await p.told() ?? '', new RegExp(`the user removed .*${value(x)}`));
+  const before = p.branch.length;
+  p.branch.push({ type: 'message' }, { type: 'custom_message', customType: 'nvim-harpoon' });
+  await p.fire('message_end', { message: { role: 'assistant' } });
+  p.branch.push({ type: 'message' });
+  await p.fire('agent_end');
+  p.branch.length = before;
+  await p.fire('session_tree');
+  assert.equal(await p.harpoon({ action: 'list' }), 'Pinned now: none');
+  assert.match(await p.told() ?? '', /the user removed/);
+});
+
 test('the last Pi detaching with the menu open: closing the menu adds none of Pi\'s files, nor saves them', { skip }, async () => {
   const [a, mine] = [await file('must-never-save-pi.ts'), await file()];
   await add(mine);

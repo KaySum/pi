@@ -365,7 +365,7 @@ if not S or S.version ~= VERSION then
 			return false
 		end
 		local List = require("harpoon.list")
-		local original = { add = List.add, prepend = List.prepend, encode = List.encode }
+		local original = { add = List.add, prepend = List.prepend, encode = List.encode, clear = List.clear }
 
 		-- Adding an item of Pi's is the user taking it: it leaves Pi's place to be added as theirs.
 		local function claiming(fn)
@@ -384,6 +384,14 @@ if not S or S.version ~= VERSION then
 		end
 		List.add = claiming(original.add)
 		List.prepend = claiming(original.prepend)
+		-- harpoon's `clear()` says nothing: laid out soon, so that Pi hears of it, not at its next send.
+		List.clear = function(self, ...)
+			local result = original.clear(self, ...)
+			if self == S.list then
+				S.schedule()
+			end
+			return result
+		end
 		-- Pi's items are never saved: only the user's slots are written.
 		List.encode = function(self)
 			if self ~= S.list or not next(S.managed) then

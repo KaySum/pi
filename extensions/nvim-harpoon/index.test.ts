@@ -114,7 +114,7 @@ afterEach(async () => {
   // And harpoon as it was: none of its functions still wrapped.
   assert.deepEqual(await lua(`local List, UI = require('harpoon.list'), require('harpoon.ui')
     local wrapped = {}
-    for name, fn in pairs({ add = List.add, prepend = List.prepend, encode = List.encode, select = List.select,
+    for name, fn in pairs({ add = List.add, prepend = List.prepend, encode = List.encode, clear = List.clear, select = List.select,
       next = List.next, prev = List.prev, select_menu_item = UI.select_menu_item }) do
       if not debug.getinfo(fn, 'S').source:find('/harpoon/lua/harpoon/') then table.insert(wrapped, name) end
     end
@@ -828,6 +828,16 @@ test('a clear() with no event, then a prompt: told at that prompt, and the point
   await p.fire('session_tree');
   assert.equal(await p.harpoon({ action: 'list' }), 'Pinned now: none');
   assert.match(await p.told() ?? '', /the user removed/);
+});
+
+test('a clear() with no event is heard by Pi within a moment, with nothing more asked of it', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await shows([value(x), value(y)]);
+  await lua(`require('harpoon'):list():clear()`);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === 'Pinned now: none', 1000);
+  assert.match(await p.told() ?? '', new RegExp(`the user removed .*${value(x)}`));
 });
 
 test('the last Pi detaching with the menu open: closing the menu adds none of Pi\'s files, nor saves them', { skip }, async () => {

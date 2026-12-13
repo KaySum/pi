@@ -30,7 +30,8 @@ pins it anew). Pi is told, once before it next thinks, when you remove or take a
 not one it tracked. A pinned file you add while Pi is away (Neovim restarted, say) is yours once Pi
 attaches again, and Pi is told so, if it is in the list shown then. Harpoon keeps a list per
 directory (or branch, as you set it up): a pinned file of yours in another list shows as yours
-there, untold, and stays Pi's pin in the others.
+there, untold, and stays Pi's pin in the others, until you remove it (or clear the list): a file you
+remove is one you are done with, so Pi's pin of it goes too, in every list, and Pi is told.
 
 nvim-harpoon writes nothing to disk. Pi's items are never saved to harpoon's data file, and go when
 Pi detaches (with harpoon's menu open, once it closes: what you did in it stays yours). Pi keeps

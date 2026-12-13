@@ -43,8 +43,9 @@ Pi (`/reload`), or reconnect it (`/nvim-remote reconnect`): with several Pis on 
 the code of the Pi that attached last, even once that Pi has gone.
 
 Neovim does nothing for Pi while no Pi is attached: harpoon is as it was, and nothing is kept for a
-Pi to come. So a file you remove then is not seen as removed: if Pi pinned it, it shows again as
-Pi's once Pi attaches again; remove it once more for Pi to unpin it and be told.
+Pi to come. So a file you remove while a Pi is away (even with another attached) is not seen as
+removed by it: if that Pi pinned it, it shows again as its pin once it attaches again; remove it
+once more for it to unpin it and be told.
 
 Files deleted or moved go from the list: a moved file is not followed to its new name. A file with
 a newline in its name is never tracked or pinned: harpoon's menu cannot show it.

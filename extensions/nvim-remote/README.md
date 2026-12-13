@@ -87,7 +87,7 @@ such as `confirm()` dialogs and `getchar()`, do not hold calls back, and calls g
 | `group` | An augroup of this Pi's. Deleted on detach. |
 | `ns` | A namespace of this Pi's, for extmarks and highlights. Cleared in every buffer on detach. |
 | `on_detach(fn)` | Run `fn` on detach; the last registered runs first, and one that fails does not stop the rest. |
-| `notify(name, ...)` | Notify Pi; heard by `on(name, handler)`. |
+| `notify(name, ...)` | Notify Pi; heard by `on(name, handler)`. Returns whether it was sent: `false` once Pi's channel is closed (it crashed, say), the message dropped. |
 | `terminal`, `channel`, `pid`, `cwd` | Pi's terminal buffer (or `nil`), RPC channel, process and working directory. |
 
 Whatever a feature sets up in the editor should hang off `remote`, so that nothing of it is

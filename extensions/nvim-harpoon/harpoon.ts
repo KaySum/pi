@@ -496,11 +496,18 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     clearTimeout(lookAgain);
     save();
   });
-  pi.on('agent_end', () => save());
-  // Saved before each answer is, as Pi saves a message after this: a point of the session (/tree)
-  // then has the files as they were at it, the user's changes since the last save included.
+  // Whether a prompt is on its way in, saved for as it started.
+  let prompting = false;
+  pi.on('agent_end', () => {
+    prompting = false;
+    save();
+  });
+  // Saved before each answer is, and before each message the user sends while Pi works (steering, a
+  // follow-up), as Pi saves a message after this: a point of the session (/tree, a fork) then has the
+  // files as they were at it, the user's changes since the last save included.
   pi.on('message_end', event => {
-    if (event.message.role === 'assistant') save();
+    if (event.message.role === 'user' && prompting) prompting = false;
+    else if (event.message.role === 'assistant' || event.message.role === 'user') save();
   });
 
   pi.on('tool_result', async (event, ctx) => {
@@ -528,6 +535,10 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
   };
   pi.on('before_agent_start', async () => {
     await Promise.race([push(), delay(EDITOR_WAIT_MS, undefined, { ref: false })]);
+    // Saved before the prompt is, with what is yet to be told: the point before it (a fork from it,
+    // or editing and resending it) then has the files as they were, and tells what it was not told.
+    save();
+    prompting = true;
     const text = tell();
     return text ? { message: { customType: TYPE, content: text, display: true } } : undefined;
   });

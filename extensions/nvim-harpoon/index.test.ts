@@ -733,6 +733,47 @@ test('going back in the tree to an answer in words gives the files as they were 
   assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
 });
 
+test('the point before a prompt (a fork from it, or editing and resending it) has a removal made before it, and tells it', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await p.fire('agent_end');
+  await remove(x);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`);
+  // The prompt: Pi adds it, and the telling, after its handlers; the point before it is here.
+  const told = await p.told();
+  assert.match(told ?? '', /the user removed/);
+  const before = p.branch.length;
+  p.branch.push({ type: 'message' }, { type: 'custom_message', customType: 'nvim-harpoon' });
+  await p.fire('message_end', { message: { role: 'assistant' } });
+  p.branch.push({ type: 'message' });
+  await p.fire('agent_end');
+  p.branch.length = before;
+  await p.fire('session_tree');
+  await shows([value(y)]);
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
+  assert.match(await p.told() ?? '', /the user removed/);
+});
+
+test('the point before a message sent while Pi works (steering, a follow-up) has a removal made before it', { skip }, async () => {
+  const [x, y] = [await file(), await file()];
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(x), value(y)] });
+  await p.fire('turn_end', { toolResults: [], entries: [] });
+  await remove(x);
+  await eventually(async () => (await p.harpoon({ action: 'list' })) === `Pinned now: ${value(y)}`);
+  // A steering message: no prompt start; Pi adds it after its handlers; the point before it is here.
+  await p.fire('message_end', { message: { role: 'user' } });
+  const before = p.branch.length;
+  p.branch.push({ type: 'message' });
+  await p.fire('turn_end', { toolResults: [], entries: [] });
+  await p.fire('agent_end');
+  p.branch.length = before;
+  await p.fire('session_tree');
+  await shows([value(y)]);
+  assert.equal(await p.harpoon({ action: 'list' }), `Pinned now: ${value(y)}`);
+});
+
 test('the last Pi detaching with the menu open: closing the menu adds none of Pi\'s files, nor saves them', { skip }, async () => {
   const [a, mine] = [await file('must-never-save-pi.ts'), await file()];
   await add(mine);

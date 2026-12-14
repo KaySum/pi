@@ -363,6 +363,23 @@ test('moving one of Pi\'s lines up in the menu keeps the user\'s holes, in the l
   assert.equal(await p.told(), undefined);
 });
 
+test('a file put in a slot past the end lands in that slot, as harpoon alone puts it, Pi\'s items below', { skip }, async () => {
+  const [u1, u2, w, q, p1] = [await file(), await file(), await file(), await file(), await file()];
+  await add(u1);
+  await add(u2);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(q), value(p1)] });
+  await shows([value(u1), value(u2), value(q), value(p1)]);
+  const replace = (path: string, i: number) =>
+    lua(`local path, i = ...; vim.cmd.edit(vim.fn.fnameescape(path)); require('harpoon'):list():replace_at(i)`, path, i);
+  await replace(w, 5);
+  await shows([value(u1), value(u2), '', '', value(w), value(q), value(p1)]);
+  // One of Pi's own, taken into a slot past the end: its old slot not counted either.
+  await replace(p1, 8);
+  await shows([value(u1), value(u2), '', '', value(w), '', '', value(p1), value(q)]);
+  assert.match(await eventually(() => p.told()), new RegExp(`the user added ${value(p1)} to their own part`));
+});
+
 test('a pinned file missing for an instant, as a save or a checkout rewrites it, stays pinned and listed throughout, untold', { skip }, async () => {
   const [a, x] = [await file(), await file()];
   const p = await pi();

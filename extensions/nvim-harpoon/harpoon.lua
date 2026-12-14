@@ -363,7 +363,13 @@ if not S or S.version ~= VERSION then
 			return false
 		end
 		local List = require("harpoon.list")
-		local original = { add = List.add, prepend = List.prepend, encode = List.encode, clear = List.clear }
+		local original = {
+			add = List.add,
+			prepend = List.prepend,
+			replace_at = List.replace_at,
+			encode = List.encode,
+			clear = List.clear,
+		}
 
 		-- Adding an item of Pi's is the user taking it: it leaves Pi's place to be added as theirs.
 		local function claiming(fn)
@@ -382,6 +388,20 @@ if not S or S.version ~= VERSION then
 		end
 		List.add = claiming(original.add)
 		List.prepend = claiming(original.prepend)
+		-- A slot past the end counts the user's own only, as harpoon alone would: Pi's items, laid out
+		-- below theirs, are skipped over.
+		List.replace_at = function(self, idx, item)
+			item = item or self.config.create_list_item(self.config)
+			if self == S.list and type(idx) == "number" and idx > self._length then
+				for i = 1, self._length do
+					local other = self.items[i]
+					if other and S.managed[other.value] and other.value ~= item.value then
+						idx = idx + 1
+					end
+				end
+			end
+			return original.replace_at(self, idx, item)
+		end
 		-- harpoon's `clear()` says nothing: laid out soon, so that Pi hears of it, not at its next send.
 		List.clear = function(self, ...)
 			local result = original.clear(self, ...)

@@ -24,6 +24,9 @@ a disk that ignores case, as macOS's does by default, a file reached by differen
 menu, removing), Pi's items go back to their groups below yours; moving one in the menu does not
 make it yours. Adding one of Pi's files (`<leader>H` in its buffer) does: it leaves Pi's groups and
 goes where harpoon puts any file you add (the first hole a removal left in yours, or the bottom).
+Setting a slot (harpoon's `replace_at(n)`) counts yours only: the file goes to your slot `n`, holes
+before it as harpoon leaves them, and one of Pi's items shown there is not overwritten but goes
+below. Keys run back to back (a macro, or typed while Neovim is busy) act on the list as shown.
 
 Removing one of Pi's files takes it out of the list until Pi touches it again (reads or writes it, or
 pins it anew). Pi is told, once before it next thinks, when you remove or take a file it pinned, but

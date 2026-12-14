@@ -114,6 +114,7 @@ afterEach(async () => {
   assert.deepEqual(await lua(`local List, UI = require('harpoon.list'), require('harpoon.ui')
     local wrapped = {}
     for name, fn in pairs({ add = List.add, prepend = List.prepend, encode = List.encode, clear = List.clear, select = List.select,
+      replace_at = List.replace_at, remove_at = List.remove_at, remove = List.remove,
       next = List.next, prev = List.prev, select_menu_item = UI.select_menu_item }) do
       if not debug.getinfo(fn, 'S').source:find('/harpoon/lua/harpoon/') then table.insert(wrapped, name) end
     end
@@ -393,6 +394,50 @@ test('slots set back to back, as by a macro, with no layout between, land where 
     vim.cmd.edit(vim.fn.fnameescape(y)); list:add(); list:remove_at(3)`, w, x, y);
   await shows([value(u1), value(x), '', '', value(w), value(q), value(p1)]);
   assert.equal(await p.told(), undefined);
+});
+
+test('every key back to back, as by a macro, acts on the list as shown: a jump after an add, a removal then an add told as typed', { skip }, async () => {
+  const [u1, x, q, p1] = [await file(), await file(), await file(), await file()];
+  await add(u1);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(q), value(p1)] });
+  await shows([value(u1), value(q), value(p1)]);
+  const opened = await lua(`local list = require('harpoon'):list()
+    vim.cmd.edit(vim.fn.fnameescape(...)); list:add(); vim.cmd.enew(); list:select(2)
+    return vim.fn.expand('%:t')`, x);
+  assert.equal(opened, value(x));
+  await shows([value(u1), value(x), value(q), value(p1)]);
+  await lua(`local list = require('harpoon'):list()
+    vim.cmd.edit(vim.fn.fnameescape(...)); list:remove_at(4); list:add()`, p1);
+  await shows([value(u1), value(x), value(p1), value(q)]);
+  assert.match(await eventually(() => p.told()), new RegExp(`the user removed ${value(p1)}`));
+});
+
+test('setting a slot that shows one of Pi\'s items puts the file there and leaves Pi\'s item, below', { skip }, async () => {
+  const [u1, w, q, p1] = [await file(), await file(), await file(), await file()];
+  await add(u1);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(q), value(p1)] });
+  await shows([value(u1), value(q), value(p1)]);
+  await lua(`vim.cmd.edit(vim.fn.fnameescape(...)); require('harpoon'):list():replace_at(3)`, w);
+  await shows([value(u1), '', value(w), value(q), value(p1)]);
+  assert.equal(await p.told(), undefined);
+});
+
+test('picking a line in the menu opens that line, one of Pi\'s moved up included', { skip }, async () => {
+  const [u1, q] = [await file(), await file()];
+  await add(u1);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(q)] });
+  await shows([value(u1), value(q)]);
+  const opened = await lua(`local h = require('harpoon')
+    h.ui:toggle_quick_menu(h:list())
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { ... })
+    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    h.ui:select_menu_item()
+    return vim.fn.expand('%:t')`, value(q), value(u1));
+  assert.equal(opened, value(q));
+  await shows([value(u1), value(q)]);
 });
 
 test('a pinned file missing for an instant, as a save or a checkout rewrites it, stays pinned and listed throughout, untold', { skip }, async () => {

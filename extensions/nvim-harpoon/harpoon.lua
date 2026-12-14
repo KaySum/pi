@@ -330,6 +330,9 @@ if not S or S.version ~= VERSION then
 		for name, fn in pairs(S.original) do
 			S.List[name] = fn
 		end
+		if S.UI then
+			S.UI.select_menu_item = S.pick
+		end
 		local listeners = S.harpoon._extensions.listeners
 		for i = #listeners, 1, -1 do
 			if listeners[i] == S.listener then
@@ -368,6 +371,10 @@ if not S or S.version ~= VERSION then
 			prepend = List.prepend,
 			replace_at = List.replace_at,
 			remove_at = List.remove_at,
+			remove = List.remove,
+			select = List.select,
+			next = List.next,
+			prev = List.prev,
 			encode = List.encode,
 			clear = List.clear,
 		}
@@ -387,21 +394,41 @@ if not S or S.version ~= VERSION then
 				return fn(self, item)
 			end
 		end
-		List.add = claiming(original.add)
-		List.prepend = claiming(original.prepend)
-		-- A change not yet laid out is, before a slot is named: keys in a macro, or typed ahead while
-		-- Neovim is busy, run with no scheduled layout between them.
+		-- A change not yet laid out is, before any key acts on the list: keys in a macro, or typed ahead
+		-- while Neovim is busy, run with no scheduled layout between them. Not the menu's own pick: its
+		-- line is of the list as the menu left it.
 		local function settle(self)
-			if self == S.list and S.scheduled then
+			if self == S.list and S.scheduled and not S.picking then
 				pcall(S.reconcile, self)
 			end
 		end
-		-- A slot past the end counts the user's own only, as harpoon alone would: Pi's items, laid out
-		-- below theirs, are skipped over.
+		local function settled(fn)
+			return function(self, ...)
+				settle(self)
+				return fn(self, ...)
+			end
+		end
+		local UI = require("harpoon.ui")
+		local pick = UI.select_menu_item
+		UI.select_menu_item = function(...)
+			S.picking = true
+			local ok, err = pcall(pick, ...)
+			S.picking = false
+			if not ok then
+				error(err, 0)
+			end
+		end
+		List.add = settled(claiming(original.add))
+		List.prepend = settled(claiming(original.prepend))
+		for _, name in ipairs({ "remove_at", "remove", "select", "next", "prev" }) do
+			List[name] = settled(original[name])
+		end
+		-- A slot counts the user's own only: one of Pi's items is never overwritten, and one past
+		-- theirs is where harpoon alone would put it, Pi's items below.
 		List.replace_at = function(self, idx, item)
 			item = item or self.config.create_list_item(self.config)
 			settle(self)
-			if self == S.list and type(idx) == "number" and idx > self._length then
+			if self == S.list and type(idx) == "number" and idx > select(2, user_slots(self)) then
 				for i = 1, self._length do
 					local other = self.items[i]
 					if other and S.managed[other.value] and other.value ~= item.value then
@@ -410,10 +437,6 @@ if not S or S.version ~= VERSION then
 				end
 			end
 			return original.replace_at(self, idx, item)
-		end
-		List.remove_at = function(self, ...)
-			settle(self)
-			return original.remove_at(self, ...)
 		end
 		-- harpoon's `clear()` says nothing: laid out soon, so that Pi hears of it, not at its next send.
 		List.clear = function(self, ...)
@@ -527,6 +550,7 @@ if not S or S.version ~= VERSION then
 		local group = vim.api.nvim_create_augroup("nvim_harpoon", { clear = true })
 		vim.api.nvim_create_autocmd({ "DirChanged", "WinClosed" }, { group = group, callback = schedule })
 		S.harpoon, S.List, S.original, S.listener, S.group = harpoon, List, original, listener, group
+		S.UI, S.pick = UI, pick
 		return true
 	end
 

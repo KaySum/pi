@@ -367,6 +367,7 @@ if not S or S.version ~= VERSION then
 			add = List.add,
 			prepend = List.prepend,
 			replace_at = List.replace_at,
+			remove_at = List.remove_at,
 			encode = List.encode,
 			clear = List.clear,
 		}
@@ -388,10 +389,18 @@ if not S or S.version ~= VERSION then
 		end
 		List.add = claiming(original.add)
 		List.prepend = claiming(original.prepend)
+		-- A change not yet laid out is, before a slot is named: keys in a macro, or typed ahead while
+		-- Neovim is busy, run with no scheduled layout between them.
+		local function settle(self)
+			if self == S.list and S.scheduled then
+				pcall(S.reconcile, self)
+			end
+		end
 		-- A slot past the end counts the user's own only, as harpoon alone would: Pi's items, laid out
 		-- below theirs, are skipped over.
 		List.replace_at = function(self, idx, item)
 			item = item or self.config.create_list_item(self.config)
+			settle(self)
 			if self == S.list and type(idx) == "number" and idx > self._length then
 				for i = 1, self._length do
 					local other = self.items[i]
@@ -401,6 +410,10 @@ if not S or S.version ~= VERSION then
 				end
 			end
 			return original.replace_at(self, idx, item)
+		end
+		List.remove_at = function(self, ...)
+			settle(self)
+			return original.remove_at(self, ...)
 		end
 		-- harpoon's `clear()` says nothing: laid out soon, so that Pi hears of it, not at its next send.
 		List.clear = function(self, ...)

@@ -610,6 +610,19 @@ test('a Neovim command run as the Pi holding the commands crashes, before the ed
   await shows([]);
 });
 
+test('a Neovim command written to the holder\'s channel just before it is found closed, never acknowledged, goes to the Pi the commands go to next', { skip }, async () => {
+  const [a, b] = [await file(), await file()];
+  const one = await pi(), two = await pi();
+  await one.result('write', { path: a });
+  await two.result('write', { path: b });
+  await shows([value(b), value(a)]);
+  await eventually(async () => (await lua(`return vim.fn.exists(':PiHarpoonLimit')`)) === 2);
+  // Sent while the channel is still open, as when Neovim is busy as the holder crashes; closed before Pi can answer.
+  await lua(`vim.cmd('PiHarpoonLimit tracked 0'); vim.fn.chanclose(...)`, two.nvim.channel);
+  await eventually(async () => (await one.run('nvim-harpoon-limit')).startsWith('trackedLimit 0'), 1500);
+  await shows([]);
+});
+
 test('the status shows the mode while Pi is attached, with nvim\'s', { skip }, async () => {
   const p = await pi();
   await eventually(() => p.statuses['nvim-harpoon'] === 'harpoon:all');

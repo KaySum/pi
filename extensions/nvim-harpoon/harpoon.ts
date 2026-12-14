@@ -76,20 +76,15 @@ function settings(values: Record<string, unknown>) {
 const COMMAND = `local KEY = 'nvim_harpoon.commands'
 local queue = package.loaded[KEY] or {}
 package.loaded[KEY] = queue
-local mine = {}
--- Sent to this Pi; if it crashed, unseen yet, to the one the commands go to once it is detached
--- (on the next tick), so that the command is not lost.
+-- Commands sent to this Pi and not yet acknowledged, by id: one sent as it crashes, even written
+-- to its channel before Neovim reads that it closed, goes to the next holder once it is detached.
+local mine, pending, count = {}, {}, 0
 function mine.run(name, args)
-  if remote.notify('nvim-harpoon:command', name, args) ~= false then
-    return
-  end
-  vim.schedule(function()
-    local holder = queue[#queue]
-    if holder and holder ~= mine then
-      holder.run(name, args)
-    end
-  end)
+  count = count + 1
+  pending[count] = { name, args }
+  remote.notify('nvim-harpoon:command', name, args, count)
 end
+remote.nvim_harpoon_ack = function(id) pending[id] = nil end
 local own = {
   PiHarpoon = function() mine.run('show', '') end,
   PiHarpoonClear = function(o) mine.run('clear', o.args) end,
@@ -138,8 +133,14 @@ remote.on_detach(function()
       pcall(vim.api.nvim_del_user_command, name)
     end
   end
-  if held and queue[#queue] then
-    pcall(queue[#queue].define)
+  local holder = queue[#queue]
+  if held and holder then
+    pcall(holder.define)
+  end
+  for _, command in pairs(pending) do
+    if holder and holder.run then
+      pcall(holder.run, command[1], command[2])
+    end
   end
   if #queue == 0 and package.loaded[KEY] == queue then
     package.loaded[KEY] = nil
@@ -348,7 +349,11 @@ export default function register(pi: ExtensionAPI, parameters: Parameters<Extens
     // form, if any, when the whole does not fit; a warning if it did not go well.
     const say = (texts: (string | undefined)[], ok = true) =>
       withKit(remote, 'local texts, ok = ...; kit.say(texts, not ok and vim.log.levels.WARN or nil)', [texts.filter(Boolean), ok]).catch(() => {});
-    remote.on('nvim-harpoon:command', async (name: string, arg: string) => {
+    // Acknowledged, so that the editor does not send it on; not once shut down (a reload, say): the
+    // next to hold the commands gets it then.
+    remote.on('nvim-harpoon:command', async (name: string, arg: string, id: number) => {
+      if (closed) return;
+      void remote.lua('remote.nvim_harpoon_ack(...)', [id]).catch(() => {});
       try {
         if (name === 'show') {
           await remote.lua(`vim.notify(..., vim.log.levels.INFO, { title = 'Pi harpoon' })`, [await report(remote)]);

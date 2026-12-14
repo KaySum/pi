@@ -23,7 +23,7 @@ a disk that ignores case, as macOS's does by default, a file reached by differen
 (`Readme.md`, `README.md`) can show twice: a known gap. Whatever you do to the list (`add`, the
 menu, removing), Pi's items go back to their groups below yours; moving one in the menu does not
 make it yours. Adding one of Pi's files (`<leader>H` in its buffer) does: it leaves Pi's groups and
-goes to the bottom of yours, as any file you add.
+goes where harpoon puts any file you add (the first hole a removal left in yours, or the bottom).
 
 Removing one of Pi's files takes it out of the list until Pi touches it again (reads or writes it, or
 pins it anew). Pi is told, once before it next thinks, when you remove or take a file it pinned, but

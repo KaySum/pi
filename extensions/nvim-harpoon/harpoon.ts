@@ -137,9 +137,12 @@ remote.on_detach(function()
   if held and holder then
     pcall(holder.define)
   end
-  for _, command in pairs(pending) do
+  -- In the order run: the last the user ran is the one that holds.
+  local ids = vim.tbl_keys(pending)
+  table.sort(ids)
+  for _, id in ipairs(ids) do
     if holder and holder.run then
-      pcall(holder.run, command[1], command[2])
+      pcall(holder.run, pending[id][1], pending[id][2])
     end
   end
   if #queue == 0 and package.loaded[KEY] == queue then

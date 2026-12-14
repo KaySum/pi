@@ -623,6 +623,21 @@ test('a Neovim command written to the holder\'s channel just before it is found 
   await shows([]);
 });
 
+test('Neovim commands the holder never acknowledged go to the next Pi in the order they were run', { skip }, async () => {
+  const one = await pi(), two = await pi();
+  await eventually(async () => (await lua(`return vim.fn.exists(':PiHarpoonMode')`)) === 2);
+  // Some acknowledged first: ids taken and freed leave the pending ones out of order in a Lua table.
+  for (const limit of [3, 4]) {
+    await lua(`vim.cmd('PiHarpoonLimit pinned ${limit}')`);
+    await eventually(async () => (await two.run('nvim-harpoon-limit')).includes(`pinnedLimit ${limit}`));
+  }
+  await delay(100);
+  await lua(`vim.cmd('PiHarpoonMode reads'); vim.cmd('PiHarpoonMode writes'); vim.fn.chanclose(...)`, two.nvim.channel);
+  await eventually(async () => (await one.run('nvim-harpoon-mode')).startsWith('mode writes'), 1500);
+  await delay(100);
+  assert.match(await one.run('nvim-harpoon-mode'), /^mode writes/);
+});
+
 test('the status shows the mode while Pi is attached, with nvim\'s', { skip }, async () => {
   const p = await pi();
   await eventually(() => p.statuses['nvim-harpoon'] === 'harpoon:all');

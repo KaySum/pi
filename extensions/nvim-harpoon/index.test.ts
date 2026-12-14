@@ -115,7 +115,8 @@ afterEach(async () => {
     local wrapped = {}
     for name, fn in pairs({ add = List.add, prepend = List.prepend, encode = List.encode, clear = List.clear, select = List.select,
       replace_at = List.replace_at, remove_at = List.remove_at, remove = List.remove,
-      next = List.next, prev = List.prev, select_menu_item = UI.select_menu_item }) do
+      next = List.next, prev = List.prev, select_menu_item = UI.select_menu_item,
+      toggle_quick_menu = UI.toggle_quick_menu }) do
       if not debug.getinfo(fn, 'S').source:find('/harpoon/lua/harpoon/') then table.insert(wrapped, name) end
     end
     return wrapped`), []);
@@ -422,6 +423,38 @@ test('setting a slot that shows one of Pi\'s items puts the file there and leave
   await lua(`vim.cmd.edit(vim.fn.fnameescape(...)); require('harpoon'):list():replace_at(3)`, w);
   await shows([value(u1), '', value(w), value(q), value(p1)]);
   assert.equal(await p.told(), undefined);
+});
+
+test('one of Pi\'s files set in the slot after the user\'s goes there, Pi\'s others kept below, only the take told', { skip }, async () => {
+  const [u1, q, p1, r] = [await file(), await file(), await file(), await file()];
+  await add(u1);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(q), value(p1), value(r)] });
+  await shows([value(u1), value(q), value(p1), value(r)]);
+  await lua(`vim.cmd.edit(vim.fn.fnameescape(...)); require('harpoon'):list():replace_at(2)`, q);
+  await shows([value(u1), value(q), value(p1), value(r)]);
+  await lua(`vim.cmd.edit(vim.fn.fnameescape(...)); require('harpoon'):list():replace_at(3)`, r);
+  await shows([value(u1), value(q), value(r), value(p1)]);
+  const told = await eventually(() => p.told());
+  assert.match(told, new RegExp(`the user added ${value(q)} `));
+  assert.match(told, new RegExp(`the user added ${value(r)} `));
+  assert.doesNotMatch(told, /removed/);
+});
+
+test('the menu opened right after a change, as by a macro, shows the list laid out', { skip }, async () => {
+  const [u1, x, q] = [await file(), await file(), await file()];
+  await add(u1);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(q)] });
+  await shows([value(u1), value(q)]);
+  const lines = await lua(`local h = require('harpoon')
+    vim.cmd.edit(vim.fn.fnameescape(...)); h:list():add()
+    h.ui:toggle_quick_menu(h:list())
+    local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+    h.ui:toggle_quick_menu()
+    return lines`, x);
+  assert.deepEqual(lines, [value(u1), value(x), value(q)]);
+  await shows([value(u1), value(x), value(q)]);
 });
 
 test('picking a line in the menu opens that line, one of Pi\'s moved up included', { skip }, async () => {

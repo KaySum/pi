@@ -332,6 +332,7 @@ if not S or S.version ~= VERSION then
 		end
 		if S.UI then
 			S.UI.select_menu_item = S.pick
+			S.UI.toggle_quick_menu = S.toggle or S.UI.toggle_quick_menu
 		end
 		local listeners = S.harpoon._extensions.listeners
 		for i = #listeners, 1, -1 do
@@ -418,6 +419,14 @@ if not S or S.version ~= VERSION then
 				error(err, 0)
 			end
 		end
+		-- The menu opened shows the list as laid out.
+		local toggle = UI.toggle_quick_menu
+		UI.toggle_quick_menu = function(self, list, ...)
+			if list and self.win_id == nil then
+				settle(list)
+			end
+			return toggle(self, list, ...)
+		end
 		List.add = settled(claiming(original.add))
 		List.prepend = settled(claiming(original.prepend))
 		for _, name in ipairs({ "remove_at", "remove", "select", "next", "prev" }) do
@@ -428,13 +437,19 @@ if not S or S.version ~= VERSION then
 		List.replace_at = function(self, idx, item)
 			item = item or self.config.create_list_item(self.config)
 			settle(self)
-			if self == S.list and type(idx) == "number" and idx > select(2, user_slots(self)) then
-				for i = 1, self._length do
-					local other = self.items[i]
-					if other and S.managed[other.value] and other.value ~= item.value then
-						idx = idx + 1
+			local n = self == S.list and select(2, user_slots(self))
+			if n and type(idx) == "number" and idx > n then
+				-- Pi's part closes up over the file if it is one of Pi's, so that no hole is left there.
+				for i = self._length, n + 1, -1 do
+					if self.items[i] and self.items[i].value == item.value then
+						for j = i, self._length - 1 do
+							self.items[j] = self.items[j + 1]
+						end
+						self.items[self._length] = nil
+						self._length = self._length - 1
 					end
 				end
+				idx = self._length + idx - n
 			end
 			return original.replace_at(self, idx, item)
 		end
@@ -550,7 +565,7 @@ if not S or S.version ~= VERSION then
 		local group = vim.api.nvim_create_augroup("nvim_harpoon", { clear = true })
 		vim.api.nvim_create_autocmd({ "DirChanged", "WinClosed" }, { group = group, callback = schedule })
 		S.harpoon, S.List, S.original, S.listener, S.group = harpoon, List, original, listener, group
-		S.UI, S.pick = UI, pick
+		S.UI, S.pick, S.toggle = UI, pick, toggle
 		return true
 	end
 

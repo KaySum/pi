@@ -87,8 +87,6 @@ if not S or S.version ~= VERSION then
 		end
 	end
 
-	-- The user's slots of `list`, in order, holes and all, but not those after the first item of
-	-- Pi's: those are where Pi's items were. And how many.
 	-- `list`'s items as they are, for a layout to see if anything changed them since, with an event or
 	-- not (harpoon's `clear()` has none).
 	local function signature(list)
@@ -101,13 +99,13 @@ if not S or S.version ~= VERSION then
 	end
 	S.signature = signature
 
+	-- The user's slots of `list`, in order, holes and all, wherever Pi's items are among them (a menu
+	-- edit can move one up), but none after their last item: those are where Pi's items were. And how many.
 	local function user_slots(list)
-		local slots, n, past = {}, 0, false
+		local slots, n = {}, 0
 		for i = 1, list._length do
 			local item = list.items[i]
-			if item and S.managed[item.value] then
-				past = true
-			elseif item or not past then
+			if not (item and S.managed[item.value]) then
 				n = n + 1
 				slots[n] = item
 			end

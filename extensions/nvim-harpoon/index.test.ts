@@ -345,6 +345,24 @@ test('menu edits: the user\'s order is kept, Pi\'s items stay in their groups, l
   assert.match(await eventually(() => p.told()), new RegExp(`removed ${value(b)}`));
 });
 
+test('moving one of Pi\'s lines up in the menu keeps the user\'s holes, in the list and saved', { skip }, async () => {
+  const [u1, u2, u3, p1] = [await file(), await file(), await file(), await file()];
+  await add(u1);
+  await add(u2);
+  await add(u3);
+  await remove(u2);
+  const p = await pi();
+  await p.harpoon({ action: 'pin', files: [value(p1)] });
+  await shows([value(u1), '', value(u3), value(p1)]);
+  await lua(`local h = require('harpoon')
+    h.ui:toggle_quick_menu(h:list())
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { ... })
+    h.ui:toggle_quick_menu()`, value(u1), value(p1), '', value(u3));
+  await shows([value(u1), '', value(u3), value(p1)]);
+  assert.match(await saved(), new RegExp(`${value(u1)}.*null.*${value(u3)}`, 's'));
+  assert.equal(await p.told(), undefined);
+});
+
 test('a pinned file missing for an instant, as a save or a checkout rewrites it, stays pinned and listed throughout, untold', { skip }, async () => {
   const [a, x] = [await file(), await file()];
   const p = await pi();

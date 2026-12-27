@@ -429,9 +429,26 @@ if not S or S.version ~= VERSION then
 		end
 		List.add = settled(claiming(original.add))
 		List.prepend = settled(claiming(original.prepend))
-		for _, name in ipairs({ "remove_at", "remove", "select", "next", "prev" }) do
+		for _, name in ipairs({ "remove_at", "select", "next", "prev" }) do
 			List[name] = settled(original[name])
 		end
+		-- One of Pi's items is removed as the file it is: a config's own items (absolute, say) spell it
+		-- otherwise than Pi's.
+		List.remove = settled(function(self, item)
+			item = item or self.config.create_list_item(self.config)
+			if self == S.list and item and item.value and not S.managed[item.value] then
+				local root = self.config.get_root_dir()
+				local id = absolute(root, item.value)
+				for i = 1, self._length do
+					local other = self.items[i]
+					if other and S.managed[other.value] and absolute(root, other.value) == id then
+						item = other
+						break
+					end
+				end
+			end
+			return original.remove(self, item)
+		end)
 		-- A slot counts the user's own only: one of Pi's items is never overwritten, and one past
 		-- theirs is where harpoon alone would put it, Pi's items below.
 		List.replace_at = function(self, idx, item)

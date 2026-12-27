@@ -457,6 +457,25 @@ test('the menu opened right after a change, as by a macro, shows the list laid o
   await shows([value(u1), value(x), value(q)]);
 });
 
+test('with a config keeping items as absolute paths, harpoon\'s remove of the current file removes Pi\'s, told', { skip }, async () => {
+  const [u1, q, p1] = [await file(), await file(), await file()];
+  await lua(`local config = require('harpoon'):list().config
+    config.nvim_harpoon_create = config.create_list_item
+    config.create_list_item = function() return { value = vim.api.nvim_buf_get_name(0), context = { row = 1, col = 0 } } end`);
+  try {
+    await add(u1);
+    const p = await pi();
+    await p.harpoon({ action: 'pin', files: [value(q), value(p1)] });
+    await shows([u1, value(q), value(p1)]);
+    await lua(`vim.cmd.edit(vim.fn.fnameescape(...)); require('harpoon'):list():remove()`, q);
+    await shows([u1, value(p1)]);
+    assert.match(await eventually(() => p.told()), new RegExp(`the user removed ${value(q)}`));
+  } finally {
+    await lua(`local config = require('harpoon'):list().config
+      config.create_list_item, config.nvim_harpoon_create = config.nvim_harpoon_create, nil`);
+  }
+});
+
 test('picking a line in the menu opens that line, one of Pi\'s moved up included', { skip }, async () => {
   const [u1, q] = [await file(), await file()];
   await add(u1);

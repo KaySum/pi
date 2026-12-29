@@ -70,7 +70,8 @@ function M.attach(chan, info)
   --- Run `fn` when this Pi detaches, quits or crashes; the last registered runs first.
   function ctx.on_detach(fn) table.insert(ctx.cleanups, fn) end
   --- Send this Pi a notification, received with `on(name, handler)`.
-  function ctx.notify(name, ...) send(chan, name, ...) end
+  -- Whether it was sent: not once the editor has closed the channel.
+  function ctx.notify(name, ...) return send(chan, name, ...) end
   M.contexts[chan] = ctx
   if not M._timer then
     M._timer = vim.uv.new_timer()

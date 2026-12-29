@@ -71,11 +71,12 @@ connection carry on.
 
 `options` is `{ signal?, timeout? }`. `timeout` defaults to 10000 ms; `Infinity` waits as long
 as it takes. A call that times out or is aborted stops waiting, but what it asked for may
-still finish in the editor.
+still finish in the editor, unless it timed out before the prompt check below was answered: then
+it was never sent, and its error says so.
 
-While the editor waits at a hit-enter prompt ("Press ENTER", mode `r`), it handles no calls
-until the user answers, so `lua`, `request` and `autocmd` fail at once with an error carrying
-`blocking: true` and `mode` instead of waiting. `nvim_get_mode`, `nvim_input` and
+While a Neovim before 0.13 waits at a hit-enter prompt ("Press ENTER", mode `r`), it handles
+no calls until the user answers, so `lua`, `request` and `autocmd` fail at once with an error
+carrying `blocking: true` and `mode` instead of waiting. Neovim 0.13 answers calls there too. `nvim_get_mode`, `nvim_input` and
 `nvim_input_mouse` still go through, so the prompt can be seen and answered. Other prompts,
 such as `confirm()` dialogs and `getchar()`, do not hold calls back, and calls go through.
 
@@ -86,7 +87,7 @@ such as `confirm()` dialogs and `getchar()`, do not hold calls back, and calls g
 | `group` | An augroup of this Pi's. Deleted on detach. |
 | `ns` | A namespace of this Pi's, for extmarks and highlights. Cleared in every buffer on detach. |
 | `on_detach(fn)` | Run `fn` on detach; the last registered runs first, and one that fails does not stop the rest. |
-| `notify(name, ...)` | Notify Pi; heard by `on(name, handler)`. |
+| `notify(name, ...)` | Notify Pi; heard by `on(name, handler)`. Returns whether it was sent: `false` once Pi's channel is closed (it crashed, say), the message dropped. |
 | `terminal`, `channel`, `pid`, `cwd` | Pi's terminal buffer (or `nil`), RPC channel, process and working directory. |
 
 Whatever a feature sets up in the editor should hang off `remote`, so that nothing of it is

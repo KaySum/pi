@@ -166,12 +166,20 @@ test('notify does not wait, and is applied before what follows it', async t => {
 
 // Prompts
 
-test('at a prompt calls fail at once, and input answers it', async t => {
+test('at a hit-enter prompt that holds calls back, calls fail at once, and input answers it; one that does not (Neovim 0.13), calls go through', async t => {
   const remote = await attached(t);
   await editor.request('nvim_ui_attach', [80, 24, { ext_linegrid: true }]); // Prompts need a screen.
   await editor.request('nvim_input', [':echo "first\\nsecond"<CR>']);
   try {
-    await eventually(async () => (await editor.request('nvim_get_mode', [])).blocking);
+    const { blocking } = await eventually(async () => {
+      const mode = await editor.request('nvim_get_mode', []);
+      return mode.mode === 'r' ? mode : undefined;
+    });
+    if (!blocking) {
+      assert.equal(await remote.lua('return 1'), 1);
+      assert.equal(typeof await remote.request('nvim_get_current_buf'), 'number');
+      return;
+    }
     await assert.rejects(remote.lua('return 1'), (error: { blocking?: boolean; mode?: string }) => error.blocking === true && error.mode === 'r');
     await assert.rejects(remote.request('nvim_get_current_buf'), /waiting at a prompt/);
     assert.equal((await remote.request('nvim_get_mode')).blocking, true); // Looking is fine.
@@ -188,10 +196,19 @@ test('at a prompt calls fail at once, and input answers it', async t => {
 test('a call gives up after its timeout, and the editor stays usable', async t => {
   const remote = await attached(t);
   const start = Date.now();
-  await assert.rejects(remote.lua('vim.wait(1000)', [], { timeout: 150 }), /did not answer within 150 ms/);
+  await assert.rejects(remote.lua('vim.wait(1000)', [], { timeout: 150 }), /did not answer within 150 ms; whatever was asked may still finish there$/);
   assert.ok(Date.now() - start < 900);
   assert.equal(await remote.lua('return 1', [], { timeout: 5000 }), 1); // Queued behind the wait, then answered.
   assert.equal(await remote.lua('vim.wait(200) return 2', [], { timeout: Infinity }), 2);
+});
+
+test('a call timed out before its prompt check is answered says it was not sent, and is not run', async t => {
+  const remote = await attached(t);
+  await lua('vim.g.unsent = nil');
+  const busy = lua('vim.uv.sleep(600)');
+  await assert.rejects(remote.lua('vim.g.unsent = true', [], { timeout: 150 }), /did not answer within 150 ms; what was asked was not sent$/);
+  await busy;
+  assert.equal(await lua('return vim.g.unsent'), null);
 });
 
 test('a call can be aborted, with the reason it was', async t => {
@@ -327,24 +344,28 @@ test('a Pi whose channel dies is cleaned up by the editor itself', async () => {
   assert.deepEqual(await lua('return _G.cleaned'), ['last', 'first']);
 });
 
-test('sending to a Pi whose channel died, before the editor sweeps it, raises nothing and detaches it at once', async () => {
+test('sending to a Pi whose channel died, before the editor sweeps it, raises nothing, says it was not sent, and detaches it at once', async () => {
   const remote = await attach(socket);
   await remote.autocmd('User', () => {}, { pattern: 'PiDead' });
   const closed = new Promise(resolve => remote.onClose(resolve));
   await lua('vim.cmd("messages clear")');
-  const present = await lua(`local chan = ...
+  const [live, present] = await lua(`local chan = ...
     local nvim_remote = require("${MODULE}")
+    local live = nvim_remote.contexts[chan].notify('nvim-remote:test', 0)
     vim.fn.chanclose(chan)
     local present = nvim_remote.contexts[chan] ~= nil
     -- An autocommand it subscribed to, and a notification sent later, as nvim-view sends views.
     vim.api.nvim_exec_autocmds('User', { pattern = 'PiDead' })
     local ctx = nvim_remote.contexts[chan]
-    vim.schedule(function() ctx.notify('nvim-remote:test', 1) end)
-    return present`, remote.channel);
+    _G.sent = nil
+    vim.schedule(function() _G.sent = ctx.notify('nvim-remote:test', 1) end)
+    return { live, present }`, remote.channel);
+  assert.equal(live, true);
   assert.equal(present, true, 'still attached, as the sweep has not run');
   await closed;
   await delay(100); // Well before the next sweep, at 500 ms.
   assert.equal(await lua(`return require("${MODULE}").contexts[...] ~= nil`, remote.channel), false);
+  assert.equal(await lua('local sent = _G.sent; _G.sent = nil; return sent'), false);
   assert.doesNotMatch(await lua('return vim.api.nvim_exec2("messages", { output = true }).output'), /Invalid channel/);
 });
 

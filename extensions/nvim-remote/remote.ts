@@ -32,12 +32,15 @@ function deadline({ signal, timeout = DEFAULT_TIMEOUT }: CallOptions) {
   return { signal: signals.length ? AbortSignal.any(signals) : undefined, timeout };
 }
 
-async function within<T>(options: CallOptions, work: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+async function within<T>(options: CallOptions, work: (signal: AbortSignal | undefined, request: { sent: boolean }) => Promise<T>): Promise<T> {
   const { signal, timeout } = deadline(options);
-  try { return await work(signal); }
+  // Whether what was asked went out: `work` may hold it back for a check first.
+  const request = { sent: true };
+  try { return await work(signal, request); }
   catch (error) {
     if (signal?.aborted && !options.signal?.aborted) {
-      throw new Error(`Neovim did not answer within ${timeout} ms; whatever was asked may still finish there`);
+      const then = request.sent ? 'whatever was asked may still finish there' : 'what was asked was not sent';
+      throw new Error(`Neovim did not answer within ${timeout} ms; ${then}`);
     }
     throw error;
   }
@@ -89,12 +92,14 @@ export async function attach(socket: string, { pid = process.pid, cwd = process.
     rpc.on('nvim-remote:autocmd', (id: number, event: AutocmdEvent) => { autocmds.get(id)?.(event); });
 
     async function call(method: string, args: unknown[], options: CallOptions) {
-      return within(options, async signal => {
+      return within(options, async (signal, request) => {
         if (!PROMPT_SAFE.has(method)) {
+          request.sent = false;
           const { mode, blocking } = await rpc.request('nvim_get_mode', [], signal) as { mode: string; blocking: boolean };
           if (blocking) {
             throw Object.assign(new Error(`Neovim is waiting at a prompt (mode ${mode}); answer it with nvim_input first`), { blocking: true, mode });
           }
+          request.sent = true;
         }
         return rpc.request(method, args, signal);
       });
